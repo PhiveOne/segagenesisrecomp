@@ -51,13 +51,25 @@ int genesis_game_instruction_hook(uint32_t pc)
     return g_game_spec.instruction_hook ? g_game_spec.instruction_hook(pc) : 0;
 }
 
+/* Local change: the last return address generated code pushed at each work-RAM
+ * word (indexed by address / 2). A stack longword is the return slot of a live
+ * native caller only if it still holds what generated code pushed there; see
+ * count_return_slots. */
+static uint32_t s_native_slot[0x8000];
+
 void recomp_push_return(uint32_t ret_addr)
 {
-    if (g_game_layout.initial_ssp && g_cpu.A[7] > g_game_layout.initial_ssp)
+    /* Local change: compare the 24-bit address. LEA $FE00.W,A7 leaves
+     * A7 = $FFFFFE00 (sign-extended), which is $FFFE00 on the 68000's bus;
+     * as a 32-bit value it looked above initial_ssp and was clamped, moving
+     * Sonic 3 & Knuckles' stack onto RAM it uses for data. */
+    if (g_game_layout.initial_ssp && (g_cpu.A[7] & 0xFFFFFFu) > g_game_layout.initial_ssp)
         g_cpu.A[7] = g_game_layout.initial_ssp;
 
     g_cpu.A[7] -= 4;
     m68k_write32(g_cpu.A[7], ret_addr & 0xFFFFFFu);
+    if ((g_cpu.A[7] & 0xFF0000u) == 0xFF0000u)
+        s_native_slot[(g_cpu.A[7] >> 1) & 0x7FFFu] = ret_addr & 0xFFFFFFu;
 }
 
 /* =========================================================================
@@ -165,6 +177,176 @@ int       g_miss_unique_count  = 0;
 static int s_rte_real  = 0;
 static int s_rte_dummy = 0;
 int *g_rte_pending_ptr = &s_rte_real;
+
+/* Local change: what an RTE does to the C call chain. Interrupt delivery and
+ * m68k_trap_exception point g_rte_pending at their own flag, so inside an
+ * exception the RTE still unwinds to the delivering code. In the main program
+ * (the pointer at s_rte_real) there is no exception to return from; SR and PC
+ * have already been popped (g_cpu.PC = popped PC) and the RTE is either:
+ *   - a subroutine return that also restores SR: a routine entered by JSR that
+ *     saves SR itself (MOVE SR,-(SP)) and ends in RTE. The popped PC directly
+ *     follows a JSR/BSR, so the C caller just continues; or
+ *   - a jump: code pushes a target and SR, then RTEs to it. The popped PC is
+ *     not a return address, so dispatch it like a computed JMP.
+ * Thunder Force IV's boot does both. Raising g_rte_pending here, as before,
+ * made every caller unwind and the entry point return. */
+static int rte_target_follows_call(uint32_t pc)
+{
+    pc &= 0xFFFFFFu;
+    if (pc < 2 || (pc & 1u)) return 0;
+    uint16_t w2 = glue_peek16(pc - 2u);
+    if ((w2 & 0xFF00u) == 0x6100u && (w2 & 0xFFu) != 0 && (w2 & 0xFFu) != 0xFFu) return 1; /* BSR.S       */
+    if ((w2 & 0xFFF8u) == 0x4E90u) return 1;                                            /* JSR (An)    */
+    if (pc >= 4) {
+        uint16_t w4 = glue_peek16(pc - 4u);
+        if (w4 == 0x6100u || w4 == 0x4EB8u || w4 == 0x4EBAu || w4 == 0x4EBBu) return 1; /* BSR.W / JSR (xxx).W / d16(PC) / d8(PC,Xn) */
+        if ((w4 & 0xFFF8u) == 0x4EA8u || (w4 & 0xFFF8u) == 0x4EB0u) return 1;         /* JSR d16(An) / d8(An,Xn) */
+    }
+    if (pc >= 6 && glue_peek16(pc - 6u) == 0x4EB9u) return 1;                           /* JSR (xxx).L */
+    return 0;
+}
+
+/* Local change: count the return addresses in the stack range [lo, hi): ROM
+ * addresses that directly follow a JSR/BSR. Everything else there (saved
+ * registers, locals, arguments) is data. Used where code popped a range of
+ * stack beyond its own frame, to know how many native C callers it skipped. */
+static int count_return_slots(uint32_t lo, uint32_t hi, int native_only)
+{
+    uint32_t rl = g_game_spec.expected_rom_size
+                      ? g_game_spec.expected_rom_size : (uint32_t)sizeof(g_rom);
+    int n = 0;
+    for (uint32_t a = lo; a + 4u <= hi; ) {
+        uint32_t w = glue_peek32(a) & 0xFFFFFFu;
+        int slot = w < rl && rte_target_follows_call(w);
+        /* Local change: native_only also requires the longword to be what
+         * generated code pushed at that address (s_native_slot): a saved
+         * register can hold an address that happens to follow a call (the
+         * Japanese M.U.S.H.A. Aleste saves $00002400 in its decompressor's
+         * MOVEM frame), and counting it unwound a native caller too many. */
+        if (slot && native_only)
+            slot = (a & 0xFF0000u) == 0xFF0000u &&
+                   s_native_slot[(a >> 1) & 0x7FFFu] == w;
+        if (slot) { ++n; a += 4u; }
+        else a += 2u;
+    }
+    return n;
+}
+
+/* Local change: an RTS whose routine popped `bytes` beyond its own frame skips
+ * the native callers whose return slots were in that range. Generated code
+ * used bytes / 4, which treats popped saved registers as return slots
+ * (Landstalker's $023080 exit pops one return address plus 60 bytes of its
+ * caller's registers). Keep bytes / 4 when no return address is found, as
+ * before. */
+int genesis_skipped_return_slots(int bytes)
+{
+    if (bytes < 4 || bytes > 0x400) return bytes >= 4 ? bytes / 4 : 0;
+    uint32_t hi = g_cpu.A[7];
+    int n = count_return_slots(hi - (uint32_t)bytes, hi, 0);
+    return n ? n : bytes / 4;
+}
+
+/* Local change: an RTS pops whatever is on top of the stack. A routine can
+ * push a code address and leave through RTS, which then jumps there and the
+ * pushed code's own RTS returns to the routine's caller. Golden Axe's menus
+ * do `PEA $3CD8.l` and then exit through any of several RTSs, so that every
+ * exit runs $3CD8 (redraw, then the common tail at $B92A). Generated code
+ * treated each RTS as a plain return: $3CD8 never ran and the menu leaked
+ * four bytes of stack per frame, until the V-blank handler's RTE popped a
+ * garbage PC ($002000) when stage 1 started and the main program was
+ * restarted there. Generated RTS calls this when its own stack accounting
+ * says the routine has pushed at least a longword more than it popped. It
+ * pops and tail-jumps only to an even ROM code address that does not follow
+ * a JSR/BSR: a real return address left on top by imperfect accounting
+ * (stack moves the generator does not track) keeps the plain return. */
+int genesis_rts_to_pushed_code(void)
+{
+    uint32_t rl = g_game_spec.expected_rom_size
+                      ? g_game_spec.expected_rom_size : (uint32_t)sizeof(g_rom);
+    uint32_t t = glue_peek32(g_cpu.A[7]) & 0xFFFFFFu;
+    if (t < 0x200u || t >= rl || (t & 1u) || rte_target_follows_call(t))
+        return 0;
+    g_cpu.A[7] += 4;
+    recomp_tail_call(t);
+    return 1;
+}
+
+/* Local change: a callee can return with code addresses it pushed still on
+ * the stack. A routine that pushes several continuations (PEA) on paths that
+ * meet at a shared RTS leaves the generator's static stack count right for
+ * only one of those paths, so its RTS-to-pushed-code check can run one
+ * continuation and miss the rest. On a 68000 every RTS pops the next one.
+ * Golden Axe's player routine at $7028 pushes $7B1E, sometimes $707C, then
+ * $7570; after $7570 ran, $7B1E stayed on the stack, 8 bytes leaked per frame
+ * in the attract demo, and the stack grew into the RAM routine at $FFF400
+ * that the V-blank handler calls. The call epilogue calls this when the
+ * callee returned with A7 below its return slot: if every extra longword is
+ * an even ROM code address that does not follow a JSR/BSR, they are run in
+ * order, each as the target of the RTS that popped it, and the return slot
+ * is then handled as usual. Anything else on the stack is left alone.
+ * M.U.S.H.A.'s loader at $00097E calls $004472, which takes inline
+ * parameters and returns past them to $0009CA: the generated call site leaves
+ * that return to its caller, the main loop's JSR at $0003AC, which reaches it
+ * here. */
+void genesis_run_pushed_continuations(uint32_t slot)
+{
+    if (g_rte_pending) return;
+    uint32_t rl = g_game_spec.expected_rom_size
+                      ? g_game_spec.expected_rom_size : (uint32_t)sizeof(g_rom);
+    uint32_t s = slot & 0xFFFFFFu, a7 = g_cpu.A[7] & 0xFFFFFFu;
+    if (a7 >= s || s - a7 > 0x40u || ((s - a7) & 3u)) return;
+    for (uint32_t p = a7; p < s; p += 4) {
+        uint32_t t = glue_peek32(p) & 0xFFFFFFu;
+        if (t < 0x200u || t >= rl || (t & 1u) || rte_target_follows_call(t))
+            return;
+    }
+    while ((g_cpu.A[7] & 0xFFFFFFu) < s && !g_rte_pending) {
+        uint32_t t = glue_peek32(g_cpu.A[7]) & 0xFFFFFFu;
+        if (t < 0x200u || t >= rl || (t & 1u) || rte_target_follows_call(t))
+            return;
+        g_cpu.A[7] += 4;
+        /* Run it now, as the 68000's RTS would. recomp_tail_call only records
+         * one target for when the enclosing native function returns: a
+         * second continuation overwrote the first, and a caller that never
+         * returns (M.U.S.H.A.'s main loop at $0003A4) never ran it. */
+        recomp_call_addr(t);
+    }
+}
+
+/* Local change: 68000 user mode (see interp_set_sr in m68k_interp.c): the
+ * inactive stack pointer is kept in g_cpu.USP. */
+static void cpu_swap_stacks(void)
+{
+    uint32_t t = g_cpu.A[7]; g_cpu.A[7] = g_cpu.USP; g_cpu.USP = t;
+}
+static void rte_signal_popped(void);
+void genesis_log_dispatch_miss(uint32_t addr);
+/* Generated RTE: SR and PC are popped (always in supervisor mode). An SR
+ * without S enters user mode: the stacks swap. In the main program, user-mode
+ * code runs in the interpreter (the floor): it can leave only through an
+ * exception, and Sol-Deace's TRAP #0 handler at $000890 does not RTE but
+ * drops the frame and RTS-es back to whoever started the task ($00082A,
+ * JSR-ed from $002E24), which native code cannot follow. */
+void genesis_rte_signal(void)
+{
+    if (!(g_cpu.SR & 0x2000u)) {
+        cpu_swap_stacks();
+        if (g_rte_pending_ptr == &s_rte_real) {
+            genesis_log_dispatch_miss(g_cpu.PC & 0xFFFFFFu);
+            return;
+        }
+    }
+    rte_signal_popped();
+}
+static void rte_signal_popped(void)
+{
+    if (g_rte_pending_ptr != &s_rte_real) {
+        *g_rte_pending_ptr = 1;
+        return;
+    }
+    if (!rte_target_follows_call(g_cpu.PC))
+        recomp_tail_call(g_cpu.PC & 0xFFFFFFu);
+}
 
 /* Interrupt handlers enter the recompiler from the scheduler while the main
  * game fiber can be suspended in the middle of a split-function chain.
@@ -377,6 +559,14 @@ uint32_t recomp_resolve_ram_trampoline(uint32_t addr)
         uint16_t opcode = recomp_ram_read16_direct(resolved);
         uint32_t next;
 
+        /* Local change: a JSR is a trampoline only when RTS follows it.
+         * Alien Storm's V-int calls a RAM routine at $FFC900 that starts
+         * JSR $1F0E (stop the Z80), then writes the DMA registers and ends
+         * JMP $1F04: resolving it to $1F0E skipped every DMA (palette,
+         * sprites, scroll) and the screen stayed black. */
+        if ((opcode == 0x4EB9u && recomp_ram_read16_direct(resolved + 6u) != 0x4E75u) ||
+            (opcode == 0x4EB8u && recomp_ram_read16_direct(resolved + 4u) != 0x4E75u))
+            break;
         if (opcode == 0x4EF9u || opcode == 0x4EB9u) {
             next = recomp_ram_read32_direct(resolved + 2u) & 0xFFFFFFu;
         } else if (opcode == 0x4EF8u || opcode == 0x4EB8u) {
@@ -409,11 +599,22 @@ uint32_t recomp_resolve_ram_trampoline(uint32_t addr)
  * its depth-0 RTS (the generated caller performs the single pop), and an RTE
  * body sets g_rte_pending and returns, exactly like generated RTE code.
  * Cycle accounting runs per interpreted instruction. */
+static uint32_t s_preempted_pc;   /* see irq_push_frame */
 int recomp_dispatch_ram_stub(uint32_t addr)
 {
     addr &= 0xFFFFFFu;
     if (addr < RAM_BASE)
         return 0;
+
+    /* Local change: a jump to the interrupt-frame sentinel is the game
+     * resuming code its interrupt handler preempted (it saved the frame's PC
+     * and sent the main program elsewhere): continue at the real PC. */
+    if (addr == 0xFFFFFFu && s_preempted_pc) {
+        uint32_t resume = s_preempted_pc;
+        s_preempted_pc = 0;
+        recomp_call_addr(resume);
+        return 1;
+    }
 
     static uint32_t s_reported_addr;
     uint32_t exit_pc = 0;
@@ -464,6 +665,21 @@ static fiber_t s_main_fiber = NULL;
 static fiber_t s_game_fiber = NULL;
 static int    s_game_running = 0;   /* 1 once the game fiber has started */
 static uint32_t s_game_fiber_resume_pc = 0;
+/* Local change: stack pointer for a fiber restart requested by an interrupt
+ * handler that returned somewhere else (see irq_redirect_check); 0 = use
+ * initial_ssp as before. */
+static uint32_t s_game_fiber_resume_sp = 0;
+static int      s_irq_redirect_pending = 0;
+static uint32_t s_irq_redirect_pc = 0;
+/* Local change: the pending restart comes from genesis_sp_reload (the game
+ * discarded its stack): keep A7 exactly and do not unwind through it. */
+static int      s_redirect_stack_reset = 0;
+static int      s_game_fiber_resume_nounwind = 0;
+/* Guest stack base: A7 when the game fiber started, as a 24-bit stack
+ * address with 0 read as $1000000 (stack_norm). */
+static uint32_t s_guest_stack_base = 0;
+static uint32_t stack_norm(uint32_t a) { return ((a - 1u) & 0xFFFFFFu) + 1u; }
+static int s_in_floor;   /* floor re-entrancy guard; defined with the floor below */
 
 /* Last game->main yield reason (see GlueYieldSite in glue.h). Every switch
  * from the game fiber to the scheduler goes through yield_to_main so the
@@ -471,10 +687,18 @@ static uint32_t s_game_fiber_resume_pc = 0;
 static GlueYieldSite s_yield_site = GLUE_YIELD_NONE;
 GlueYieldSite glue_yield_site(void) { return s_yield_site; }
 
+static void irq_run_pending_on_fiber(void);   /* fwd: see glue_own_interrupt */
 static void yield_to_main(GlueYieldSite site)
 {
     s_yield_site = site;
     fiber_switch(s_main_fiber);
+    /* Local change: an interrupt the scheduler queued while the game fiber
+     * was suspended here runs now, on the game fiber, between two 68000
+     * accesses of the interrupted code (see glue_own_interrupt). The V-blank
+     * wait has its own loop below and HALT/BREAK never resume into code. */
+    if (site == GLUE_YIELD_BUDGET || site == GLUE_YIELD_Z80POLL ||
+        site == GLUE_YIELD_IRQPOLL || site == GLUE_YIELD_SPIN)
+        irq_run_pending_on_fiber();
 }
 
 /* Engine-owned game fiber stack: fully committed, guard page below, never
@@ -525,7 +749,8 @@ int genesis_force_interp(void) {
     static int v = -1;
     if (v < 0) {
         const char *e = getenv("GENESIS_FORCE_INTERP");
-        v = (e && *e && *e != '0') ? 1 : 0;
+        /* Local change: the game spec can ask for it (GameSpec.force_interp). */
+        v = (e && *e) ? (*e != '0') : (g_game_spec.force_interp ? 1 : 0);
         if (v) fprintf(stderr, "[FORCE_INTERP] enabled — m68k_interp drives the game\n");
     }
     return v;
@@ -594,8 +819,35 @@ static void game_fiber_func(void *param)
     if (s_game_fiber_resume_pc) {
         uint32_t resume_pc = s_game_fiber_resume_pc & 0xFFFFFFu;
         s_game_fiber_resume_pc = 0;
-        g_cpu.A[7] = g_game_layout.initial_ssp;
+        /* Local change: stack_reset = restarted by genesis_sp_reload: A7 is
+         * kept exactly (even 0) and becomes the new stack base. */
+        const int stack_reset = s_game_fiber_resume_nounwind;
+        const int resume_unwind = s_game_fiber_resume_sp != 0 || stack_reset;
+        g_cpu.A[7] = (s_game_fiber_resume_sp || stack_reset) ? s_game_fiber_resume_sp
+                                                             : g_game_layout.initial_ssp;
+        s_game_fiber_resume_sp = 0;
+        s_game_fiber_resume_nounwind = 0;
+        s_guest_stack_base = stack_norm(g_cpu.A[7]);
         recomp_call_addr(resume_pc);
+        /* Local change: after an interrupt handler redirected the main
+         * program (irq_redirect_check), the code it resumed runs on the guest
+         * stack the handler chose, with the game's own callers' return
+         * addresses still on it. When that code returns, continue at the
+         * return address on the stack, level by level, as the 68000 does.
+         * After a stack reset the same holds: native code that returns while
+         * the guest is still inside calls (Landstalker's unrefined build
+         * returns from $0399CC with $039942 pending) continues there. A
+         * stack reset to $0 stops at the ROM's zero SSP vector. */
+        while (resume_unwind) {
+            uint32_t rl = g_game_spec.expected_rom_size
+                              ? g_game_spec.expected_rom_size : (uint32_t)sizeof(g_rom);
+            uint32_t ret = glue_peek32(g_cpu.A[7]) & 0xFFFFFFu;
+            if (ret == 0 || (ret & 1u) || ret >= rl)
+                break;
+            g_rte_pending = 0;
+            g_cpu.A[7] += 4;
+            recomp_call_addr(ret);
+        }
         if (g_game_spec.dispatch_main_loop_pc) {
             uint32_t dispatch_pc = g_game_spec.dispatch_main_loop_pc & 0xFFFFFFu;
             fprintf(stderr, "[GAME] %s resume loop returned at $%06X; continuing at dispatcher $%06X\n",
@@ -612,6 +864,7 @@ static void game_fiber_func(void *param)
                   | ((uint32_t)g_rom[2] <<  8)
                   |  (uint32_t)g_rom[3];
     g_cpu.SR  = 0x2700u;
+    s_guest_stack_base = stack_norm(g_cpu.A[7]);
 
     if (genesis_force_interp()) {
         uint32_t entry = m68k_read32(4) & 0xFFFFFFu;   /* 68K reset vector */
@@ -690,6 +943,17 @@ void glue_run_game_chunk(uint32_t cycles)
     /* An opt-in quicksave completes the native tick, then keeps its WaitForVint
      * parked until this wall frame's VDP/Z80/audio drain has completed. */
     if (s_state_parked) return;
+    if (s_irq_redirect_pending && s_game_fiber) {
+        /* Local change: restart the main program where an interrupt handler
+         * sent it (irq_redirect_check), keeping the handler's registers. */
+        M68KState keep = g_cpu;
+        s_irq_redirect_pending = 0;
+        glue_restart_game_fiber(s_irq_redirect_pc);
+        g_cpu = keep;
+        s_game_fiber_resume_sp = keep.A[7];
+        s_game_fiber_resume_nounwind = s_redirect_stack_reset;
+        s_redirect_stack_reset = 0;
+    }
     if (!s_game_running || !s_game_fiber)
         return;
     if (s_game_yielded_vblank)
@@ -809,7 +1073,7 @@ void glue_charge_68k_stall(uint32_t cycles)
  * permits — see glue_own_vint_service_latched(). */
 static int s_own_vint_latched = 0;
 
-/* --- STAGE 1: interleaved interrupt delivery (behind GENESIS_INTERLEAVE_IRQ) --
+/* --- Interleaved interrupt delivery ---------------------------------------
  * The atomic model runs a V-int/H-int handler to completion on the MAIN fiber
  * (yields gated), then fakes its duration with s_irq_cycle_debt. A multi-frame
  * handler (the Sega-scream PCM V-int, ~16.5M cycles) therefore executes with the
@@ -818,15 +1082,132 @@ static int s_own_vint_latched = 0;
  * runs the handler ON THE GAME FIBER, so its bus accesses drain the cycle budget
  * -> check_cycle_budget yields to the scanline scheduler -> VDP renders + Z80
  * steps -> the game fiber resumes back into the handler. Same interleave the
- * main program already uses; matches hardware/clownmdemu. Default OFF. */
-static int s_interleave_irq  = -1;   /* -1 = unread env; 0/1 after */
+ * main program already uses; matches hardware/clownmdemu. Local change: it
+ * was opt-in (GENESIS_INTERLEAVE_IRQ) and parked-only; V-int now takes it
+ * whenever the game fiber can (irq_fiber_can_take), nested as on a 68000. */
 static int s_pending_irq     = 0;    /* level (4/6) flagged by scheduler, run by game fiber */
-static int interleave_irq_on(void) {
-    if (s_interleave_irq < 0) {
-        const char *e = getenv("GENESIS_INTERLEAVE_IRQ");
-        s_interleave_irq = (e && *e && *e != '0') ? 1 : 0;
-    }
-    return s_interleave_irq;
+/* Completed V-int/H-int handler runs; genesis_stop_until_interrupt waits on it. */
+static uint64_t s_irq_deliveries = 0;
+/* Atomic interrupt service start: raster line and 68K cycle counter. The
+ * scheduler cannot advance the raster while a handler runs atomically, so HV
+ * counter reads inside it are derived from the handler's elapsed cycles
+ * (service_hv_read); the same cycles are charged as raster debt afterwards. */
+static uint32_t s_svc_cyc0  = 0;
+static uint16_t s_svc_line0 = 0;
+
+/* Leave an interrupt handler the way the 68000's RTE does: restore SR, PC and
+ * the stack pointers, but keep D0-D7/A0-A6 as the handler left them. Handlers
+ * that save and restore their registers are unaffected; some games keep state
+ * in a register reserved for the handler on purpose (Gunstar Heroes' per-line
+ * H-int walks a VSRAM table through A6 with MOVE.W (A6)+). Local change:
+ * the delivery paths used to restore the whole register file. */
+/* Local change: interrupt handlers that do not return to the interrupted
+ * code. Delivery now pushes a real exception frame below intr_stack, as the
+ * 68000 does (SR, then a sentinel PC that can never be valid: odd), and runs
+ * the handler on it; a normal handler's RTE pops that frame and ends with
+ * A7 = intr_stack and PC = the sentinel. Two ways a handler resumes the main
+ * program elsewhere, both used by Thunder Force III:
+ *   - it rewrites the return PC in its frame (title screen on Start:
+ *     MOVE.L A0,$3E(A7) past its 60 bytes of saved registers): the main
+ *     program continues at that PC on its own stack;
+ *   - it switches stacks and pushes a new frame before RTE (demo on Start:
+ *     MOVEA.L $F362,A7; MOVE.L #$31DA,-(A7); MOVE.W #$2700,-(A7); RTE): the
+ *     main program continues at that PC on that stack.
+ * Either way the native main program is restarted there with the handler's
+ * registers (see glue_run_game_chunk). */
+#define IRQ_FRAME_SENTINEL_PC 0x00FFFFFFu
+/* Local change: deliver an interrupt on the stack the interrupted code is
+ * using, as the 68000 does (A7 is the supervisor stack in these games), not
+ * on a fixed intr_stack. Sonic 3 & Knuckles has SSP 0 in its vector table and
+ * sets A7 = $FFFE00 in code, so the configured stack was the top of RAM
+ * ($1000000), where it keeps variables: its V-int handler's pushes overwrote
+ * them, its own return slot was rewritten by a callee, and the save/restore
+ * of the 256 bytes under the stack undid the handler's writes there. The
+ * configured stack remains the fallback when A7 is outside work RAM. */
+static uint32_t irq_delivery_stack(void)
+{
+    /* Local change: exceptions use the supervisor stack, also from user mode. */
+    uint32_t a7 = ((g_cpu.SR & 0x2000u) ? g_cpu.A[7] : g_cpu.USP) & 0xFFFFFFu;
+    if (a7 == 0) a7 = 0x1000000u;           /* $FFFFFFFF+1 wraps to 0 */
+    if (a7 >= 0xFF0100u && a7 <= 0x1000000u && !(a7 & 1u))
+        return a7;
+    return g_game_layout.intr_stack;
+}
+/* Local change: the 68000 PC of the next instruction when the interrupt is
+ * taken at a generated or interpreted instruction boundary
+ * (glue_check_vblank_at), else 0. The frame still holds the sentinel: games
+ * read their frames (Aero Blasters' task scheduler compares words against
+ * $FFFF), and changing what is pushed changed what they did. Instead, when
+ * a handler sends the main program elsewhere (irq_redirect_check), the real
+ * PC it interrupted is kept in s_preempted_pc, and a later jump to the
+ * sentinel resumes there (recomp_dispatch_ram_stub).
+ *
+ * Ristar runs a background decompression job while it waits for V-blank: its
+ * V-int handler saves the job's PC from the frame, sends the main program to
+ * the wait loop ($006C74), and the next wait resumes the job with JMP to the
+ * saved PC. That JMP went to $FFFFFF and the job never finished (title
+ * screen stuck after START, garbled tiles on Ristar's face). */
+static uint32_t s_irq_next_pc = 0;
+static uint32_t s_preempted_pc = 0;
+void glue_check_vblank_at(uint32_t next_pc)
+{
+    uint32_t saved = s_irq_next_pc;
+    s_irq_next_pc = next_pc & 0xFFFFFFu;
+    glue_check_vblank();
+    s_irq_next_pc = saved;
+}
+/* Returns the real PC the interrupt was taken at (0 if unknown). */
+static uint32_t irq_push_frame(uint32_t stk, uint16_t sr)
+{
+    /* Local change: from user mode the handler runs in supervisor mode with
+     * the user stack pointer in USP, as on a 68000 (irq_leave restores both). */
+    if (!(g_cpu.SR & 0x2000u)) { g_cpu.USP = g_cpu.A[7]; g_cpu.SR |= 0x2000u; }
+    const uint32_t real_pc = (s_irq_next_pc && !(s_irq_next_pc & 1u)) ? s_irq_next_pc : 0;
+    s_irq_next_pc = 0;   /* the handler's own boundaries set their own */
+    g_cpu.A[7] = stk - 6u;
+    glue_poke16(g_cpu.A[7], sr);
+    glue_poke32(g_cpu.A[7] + 2u, IRQ_FRAME_SENTINEL_PC);
+    g_cpu.PC = IRQ_FRAME_SENTINEL_PC;   /* stays put if no RTE runs */
+    return real_pc;
+}
+static int irq_redirect_check(uint32_t stk, uint32_t interrupted_sp, uint32_t real_pc,
+                              uint32_t *pc, uint32_t *sp, uint16_t *sr)
+{
+    /* The boundary stays valid for another delivery in the same
+     * glue_check_vblank_at call. */
+    if (real_pc && !s_irq_next_pc) s_irq_next_pc = real_pc;
+    uint32_t a7 = g_cpu.A[7] & 0xFFFFFFu;
+    uint32_t p = g_cpu.PC & 0xFFFFFFu;
+    uint32_t rl = g_game_spec.expected_rom_size
+                      ? g_game_spec.expected_rom_size : (uint32_t)sizeof(g_rom);
+    if (p == IRQ_FRAME_SENTINEL_PC || (p & 1u) || p == 0 || p >= rl)
+        return 0;
+    if (a7 == (stk & 0xFFFFFFu))
+        *sp = interrupted_sp;           /* frame PC rewritten, same stack */
+    else if (a7 >= 0xFF0000u)
+        *sp = g_cpu.A[7];               /* handler switched stacks */
+    else
+        return 0;
+    *pc = p; *sr = g_cpu.SR;
+    s_preempted_pc = real_pc;           /* where a jump to the sentinel resumes */
+    return 1;
+}
+static void irq_apply_redirect(uint32_t pc, uint32_t sp, uint16_t sr)
+{
+    g_cpu.A[7] = sp;
+    g_cpu.SR = sr;
+    s_irq_redirect_pc = pc;
+    s_irq_redirect_pending = 1;
+    fprintf(stderr, "[IRQ] handler resumed the main program at $%06X (stack $%06X): "
+            "restarting it there\n", pc, sp & 0xFFFFFFu);
+}
+
+static void irq_leave(const M68KState *interrupted)
+{
+    M68KState handler = g_cpu;
+    g_cpu = *interrupted;
+    for (int i = 0; i < 8; i++) g_cpu.D[i] = handler.D[i];
+    for (int i = 0; i < 7; i++) g_cpu.A[i] = handler.A[i];
 }
 
 /* Run the game's V_Int(6) handler atomically against OUR work RAM + VDP. Saves
@@ -846,22 +1227,24 @@ extern uint32_t machine_z80_stamp(void);   /* raster cursor, master cycles */
 
 static void own_deliver_vint(GVDP *vdp)
 {
-    const uint32_t STK = g_game_layout.intr_stack;
+    const uint32_t STK = irq_delivery_stack();
     uint32_t byteoff = (STK - 256u) & 0xFFFFu;
     uint8_t save[256];
     M68KState saved = g_cpu;
     int saved_split_sp_popped = recomp_interrupt_context_enter();
     for (int i = 0; i < 256; i++) save[i] = g_ram[(byteoff + i) & 0xFFFFu];
-    g_cpu.A[7] = STK;
+    const uint32_t _fpc = irq_push_frame(STK, saved.SR);   /* Local change: real exception frame */
     s_in_vblank_service = 1;
     uint32_t saved_rebase = g_68k_stamp_rebase;
     g_68k_stamp_rebase = machine_z80_stamp() - g_audio_cycle_counter * 7u;
+    int *saved_rte_ptr = g_rte_pending_ptr;   /* Local change: may be nested */
     g_rte_pending = 0; g_rte_pending_ptr = &s_rte_dummy; g_rte_pending = 0;
     uint8_t saved_vb = vdp->in_vblank; vdp->in_vblank = 1;
     /* Charge the handler's executed 68K cycles to the raster debt (the
      * generated code bumps g_audio_cycle_counter per instruction, including
      * through the handler). See s_irq_cycle_debt. */
     uint32_t cyc_before = g_audio_cycle_counter;
+    s_svc_cyc0 = cyc_before; s_svc_line0 = vdp->scanline;
 #ifdef GEN_DEV_TRACE
     /* Snapshot the VBlank routine byte BEFORE the handler consumes it — the
      * giant-spin probe needs to know whether the dispatch input was valid. */
@@ -906,12 +1289,16 @@ static void own_deliver_vint(GVDP *vdp)
 #endif
     g_68k_stamp_rebase = saved_rebase;
     vdp->in_vblank = saved_vb;
-    g_rte_pending_ptr = &s_rte_real; g_rte_pending = 0;
+    g_rte_pending_ptr = saved_rte_ptr; g_rte_pending = 0;
     s_in_vblank_service = 0;
     for (int i = 0; i < 256; i++) g_ram[(byteoff + i) & 0xFFFFu] = save[i];
-    g_cpu = saved;
+    { uint32_t _rpc, _rsp; uint16_t _rsr;   /* Local change: see irq_redirect_check */
+      int _redir = irq_redirect_check(STK, saved.A[7], _fpc, &_rpc, &_rsp, &_rsr);
+      irq_leave(&saved);
+      if (_redir) irq_apply_redirect(_rpc, _rsp, _rsr); }
     recomp_interrupt_context_leave(saved_split_sp_popped);
     s_game_yielded_vblank = 0;
+    s_irq_deliveries++;
 }
 
 /* STAGE 1: run the V-int/H-int handler ON THE GAME FIBER, budget-interleaved
@@ -927,29 +1314,146 @@ static void own_deliver_vint(GVDP *vdp)
  * than re-entering. */
 static void own_run_handler_interleaved(int level, GVDP *vdp)
 {
-    const uint32_t STK = g_game_layout.intr_stack;
+    (void)vdp;
+    const uint32_t STK = irq_delivery_stack();
     uint32_t byteoff = (STK - 256u) & 0xFFFFu;
     uint8_t save[256];
     M68KState saved = g_cpu;
     int saved_split_sp_popped = recomp_interrupt_context_enter();
     for (int i = 0; i < 256; i++) save[i] = g_ram[(byteoff + i) & 0xFFFFu];
-    g_cpu.A[7] = STK;
+    const uint32_t _fpc = irq_push_frame(STK, saved.SR);   /* Local change: real exception frame */
     g_cpu.SR = (uint16_t)((g_cpu.SR & ~0x0700u) | ((uint16_t)(level & 7) << 8));
-    s_irq_in_progress = 1;
-    uint8_t saved_vb = vdp->in_vblank; vdp->in_vblank = 1;
+    /* Local change: a depth, not a flag. A handler that lowers its mask
+     * (MOVE #$2300,SR) can be interrupted by the next V-int, as on a 68000;
+     * see glue_own_interrupt. The VDP's vblank flag is the real one: the
+     * handler runs against the advancing raster, and forcing it on would
+     * also be restored over the real value when a long handler crosses the
+     * end of vblank. */
+    s_irq_in_progress++;
+    int *saved_rte_ptr = g_rte_pending_ptr;
     g_rte_pending = 0; g_rte_pending_ptr = &s_rte_dummy; g_rte_pending = 0;
     if (genesis_force_interp()) {
         m68k_interp_run_handler(m68k_read32(level == 6 ? 0x78 : 0x70) & 0xFFFFFFu);
     } else
     if (level == 6) { if (g_game_spec.call_vblank) g_game_spec.call_vblank(); }
     else            { if (g_game_spec.call_hblank) g_game_spec.call_hblank(); }
-    g_rte_pending_ptr = &s_rte_real; g_rte_pending = 0;
-    vdp->in_vblank = saved_vb;
+    g_rte_pending_ptr = saved_rte_ptr; g_rte_pending = 0;
     for (int i = 0; i < 256; i++) g_ram[(byteoff + i) & 0xFFFFu] = save[i];
-    g_cpu = saved;
+    int _redir;
+    { uint32_t _rpc, _rsp; uint16_t _rsr;   /* Local change: see irq_redirect_check */
+      _redir = irq_redirect_check(STK, saved.A[7], _fpc, &_rpc, &_rsp, &_rsr);
+      irq_leave(&saved);
+      if (_redir) irq_apply_redirect(_rpc, _rsp, _rsr); }
     recomp_interrupt_context_leave(saved_split_sp_popped);
-    s_irq_in_progress = 0;
+    s_irq_in_progress--;
     s_game_yielded_vblank = 0;
+    s_irq_deliveries++;
+    /* Local change: the main program restarts where the handler sent it
+     * before the interrupted code runs on (atomic delivery did the same). */
+    if (_redir && !s_irq_in_progress && s_main_fiber)
+        yield_to_main(GLUE_YIELD_IRQPOLL);
+}
+
+/* Local change: interrupts are delivered on the game fiber where possible.
+ * The scheduler raises V-int between game chunks, while the game fiber is
+ * suspended at one of its ordinary yields. Instead of running the handler
+ * atomically on the scheduler fiber and charging its cycles to the raster
+ * afterwards, the handler is queued and the game fiber runs it as soon as it
+ * resumes (yield_to_main / the V-blank wait): it then takes real raster time,
+ * and the next V-int can interrupt it if it lowered its mask. Gunstar Heroes'
+ * V-int lowers its mask to 3 and runs the scene script, which decompresses a
+ * whole scene's art (about 22 million cycles) inside the handler. On a 68000
+ * the V-ints during that load nest, take the handler's short path (sound and
+ * DMA) and the main program is free again when the load ends. Run atomically,
+ * the load finished in one frame and its cycles were repaid as raster debt
+ * while full V-ints kept running the intro, freezing the main program (its
+ * art loader) for about 300 frames: the intro's sky showed stale tiles. */
+static int irq_fiber_can_take(void)
+{
+    if (!s_game_fiber || !s_game_running || s_state_parked || s_irq_redirect_pending)
+        return 0;
+    if (s_game_yielded_vblank)
+        return 1;
+    switch (s_yield_site) {
+    case GLUE_YIELD_BUDGET: case GLUE_YIELD_Z80POLL:
+    case GLUE_YIELD_IRQPOLL: case GLUE_YIELD_SPIN:
+        return 1;
+    default:
+        return 0;
+    }
+}
+static void irq_queue_on_fiber(int level)
+{
+    if (s_pending_irq < level) s_pending_irq = level;
+    s_game_yielded_vblank = 0;   /* let glue_run_game_chunk resume the fiber */
+}
+static void irq_run_pending_on_fiber(void)
+{
+    while (s_pending_irq && !s_in_vblank_service) {
+        int lvl = s_pending_irq; s_pending_irq = 0;
+        own_run_handler_interleaved(lvl, &g_machine.vdp);
+    }
+}
+
+/* Local change: a 68000 takes a pending interrupt at the instruction after the
+ * one that lowered its mask. The scheduler only looks at a latched V-int once
+ * per scanline, so code that lowered the mask could run on for most of a line
+ * first. Golden Axe drops the mask to 0 during a scene load with the previous
+ * frame's V-int still pending, sets a VRAM write address and streams tiles to
+ * the data port. The handler, taken mid-stream, starts a CRAM DMA, which left
+ * the VDP's command set to CRAM: the rest of the tiles went into the palette,
+ * and with the display off the screen showed CRAM entry 0 as yellow. Generated
+ * code calls this after ANDI/EORI/MOVE to SR; a latched V-int that the new
+ * mask allows runs here, on the game fiber, before the next instruction. */
+void genesis_sr_changed(void)
+{
+    if (!s_own_vint_latched || !s_interleave_active || s_in_vblank_service ||
+        !s_main_fiber || !s_game_running || s_state_parked || s_irq_redirect_pending)
+        return;
+    if (((g_cpu.SR >> 8) & 7) >= 6) return;
+    s_own_vint_latched = 0;
+    own_run_handler_interleaved(6, &g_machine.vdp);
+}
+
+/* Local change: the main program loaded A7 from something other than A7
+ * (LEA/MOVEA, see the code generator) and the new value is at or above the
+ * stack base the game started with: the whole guest stack is discarded, and on
+ * a 68000 no pending return can be taken again. The native frames of the
+ * recompiled callers are still live, though, and returning into them later
+ * moves A7 by their own bookkeeping. Landstalker's quit to title (after the
+ * priest's save) does LEA $0.W,SP at $0004DC and restarts its boot sequence
+ * inside the old call chain; a return into that chain later popped A7 past
+ * the top of RAM to $000068, and the title logo stopped half drawn. Restart
+ * the game fiber at the next instruction with the registers as they are, so
+ * the native chain matches the empty guest stack. Not inside interrupt
+ * handlers, where a stack switch is the handler's own business. */
+void genesis_sp_reload(uint32_t next_pc)
+{
+    if (!s_main_fiber || !s_game_fiber || !s_game_running || s_state_parked ||
+        s_irq_redirect_pending || s_in_vblank_service || s_irq_in_progress ||
+        fiber_current() != s_game_fiber || !s_guest_stack_base)
+        return;
+    if (stack_norm(g_cpu.A[7]) < s_guest_stack_base) return;
+    fprintf(stderr, "[SP] main program reset its stack (A7=$%06X) before $%06X: "
+            "restarting it there\n", (unsigned)(g_cpu.A[7] & 0xFFFFFFu),
+            (unsigned)(next_pc & 0xFFFFFFu));
+    s_irq_redirect_pc = next_pc & 0xFFFFFFu;
+    s_redirect_stack_reset = 1;
+    s_irq_redirect_pending = 1;
+    yield_to_main(GLUE_YIELD_IRQPOLL);
+    /* Not reached: the scheduler resets this fiber before resuming it. */
+}
+
+/* Local change: A7 reloaded to the value it already had discards no guest
+ * frame, so the native call chain still matches the guest stack and there is
+ * nothing to restart. Ristar's main loop does MOVEA.L #$FFFE00,A7 at $0004EC
+ * on every pass, at its starting stack: restarting the fiber there each frame
+ * ran the loop from $0004F2 (inside the boot function) through the floor, and
+ * after the START press the floor gave up on $0004F2 and the game halted. */
+void genesis_sp_reload_from(uint32_t next_pc, uint32_t prev_sp)
+{
+    if (stack_norm(prev_sp) == stack_norm(g_cpu.A[7])) return;
+    genesis_sp_reload(next_pc);
 }
 
 /* Own-backend interrupt delivery — the clownmdemu-free twin of
@@ -963,7 +1467,11 @@ void glue_own_interrupt(int level, GVDP *vdp)
      * a crossing V-int and let it deliver after the current handler RTEs. (SR
      * mask=level usually makes imask>=6 below anyway; this guards the case where
      * the handler itself drops the mask mid-run.) */
-    if (s_irq_in_progress) { if (level == 6) s_own_vint_latched = 1; return; }
+    /* Local change: a handler running on the game fiber no longer blocks
+     * delivery outright. g_cpu is its state while the fiber is suspended, so
+     * the mask test below lets an interrupt nest exactly when the handler
+     * has lowered its mask, as on a 68000; otherwise V-int latches. */
+    if (s_pending_irq == 6 && level == 6) return;   /* already queued */
     int imask = (g_cpu.SR >> 8) & 7;
 
     if (level == 6) {
@@ -987,9 +1495,8 @@ void glue_own_interrupt(int level, GVDP *vdp)
              * runs at the glue_yield_for_vblank resume point. Mid-run delivery
              * (game not parked) still uses the atomic path below — no regression
              * for lag-frame V-ints. */
-            if (interleave_irq_on() && s_game_yielded_vblank) {
-                s_pending_irq = 6;
-                s_game_yielded_vblank = 0;   /* let glue_run_game_chunk resume the fiber */
+            if (irq_fiber_can_take()) {   /* Local change: was opt-in, parked only */
+                irq_queue_on_fiber(6);
             } else {
                 own_deliver_vint(vdp);
             }
@@ -1009,21 +1516,23 @@ void glue_own_interrupt(int level, GVDP *vdp)
             s_own_vint_latched = 1;
         }
     } else if (level == 4 && imask < 4) {
-        const uint32_t STK = g_game_layout.intr_stack;
+        const uint32_t STK = irq_delivery_stack();
         uint32_t byteoff = (STK - 256u) & 0xFFFFu;
         uint8_t save[256];
         M68KState saved = g_cpu;
         int saved_split_sp_popped = recomp_interrupt_context_enter();
         for (int i = 0; i < 256; i++) save[i] = g_ram[(byteoff + i) & 0xFFFFu];
-        g_cpu.A[7] = STK;
+        const uint32_t _fpc = irq_push_frame(STK, saved.SR);   /* Local change: real exception frame */
         s_in_vblank_service = 1;
         /* Same audio-stamp re-base as own_deliver_vint: H-int handler chip
          * writes stamp at the delivery raster, not the parked counter. */
         uint32_t saved_rebase = g_68k_stamp_rebase;
         g_68k_stamp_rebase = machine_z80_stamp() - g_audio_cycle_counter * 7u;
+        int *saved_rte_ptr = g_rte_pending_ptr;   /* Local change: may be nested */
         g_rte_pending = 0; g_rte_pending_ptr = &s_rte_dummy; g_rte_pending = 0;
         /* H-int handler cycles owe raster time too (same rule as V-int). */
         uint32_t cyc_before = g_audio_cycle_counter;
+        s_svc_cyc0 = cyc_before; s_svc_line0 = vdp->scanline;
         if (genesis_force_interp()) {
             /* Interpret the H-int handler body from the level-4 autovector. */
             m68k_interp_run_handler(m68k_read32(0x70) & 0xFFFFFFu);
@@ -1032,12 +1541,16 @@ void glue_own_interrupt(int level, GVDP *vdp)
         s_irq_cycle_debt += g_audio_cycle_counter - cyc_before;
         if (s_irq_cycle_debt && s_irq_cycle_debt_level < 4)
             s_irq_cycle_debt_level = 4;
-        g_rte_pending_ptr = &s_rte_real; g_rte_pending = 0;
+        g_rte_pending_ptr = saved_rte_ptr; g_rte_pending = 0;
         g_68k_stamp_rebase = saved_rebase;
         s_in_vblank_service = 0;
         for (int i = 0; i < 256; i++) g_ram[(byteoff + i) & 0xFFFFu] = save[i];
-        g_cpu = saved;
+        { uint32_t _rpc, _rsp; uint16_t _rsr;   /* Local change: see irq_redirect_check */
+          int _redir = irq_redirect_check(STK, saved.A[7], _fpc, &_rpc, &_rsp, &_rsr);
+          irq_leave(&saved);
+          if (_redir) irq_apply_redirect(_rpc, _rsp, _rsr); }
         recomp_interrupt_context_leave(saved_split_sp_popped);
+        s_irq_deliveries++;
     }
 }
 
@@ -1054,7 +1567,8 @@ int glue_own_vint_service_latched(GVDP *vdp)
      * glue_own_interrupt). Debt is still charged/drained for cycle stamping. */
     if (((g_cpu.SR >> 8) & 7) >= 6) return 0;   /* still masked — keep latched */
     s_own_vint_latched = 0;
-    own_deliver_vint(vdp);
+    if (irq_fiber_can_take()) irq_queue_on_fiber(6);   /* Local change */
+    else own_deliver_vint(vdp);
     return 1;
 }
 
@@ -1108,7 +1622,7 @@ void glue_yield_for_vblank(void)
      * A7 can drift above initial_SSP if a mode handler's internal
      * restart bypasses the dispatch's A7 pop, accumulating +4 per
      * restart. Clamp to prevent stack/variable collision. */
-    if (g_cpu.A[7] > g_game_layout.initial_ssp)
+    if ((g_cpu.A[7] & 0xFFFFFFu) > g_game_layout.initial_ssp)   /* Local change: 24-bit, see recomp_push_return */
         g_cpu.A[7] = g_game_layout.initial_ssp;
     s_game_yielded_vblank = 1;
     if (s_state_requested && g_game_spec.state_at_boundary && g_game_spec.state_at_boundary())
@@ -1186,6 +1700,84 @@ void glue_yield_for_interrupt_poll(void)
     s_watchdog_counter = 0;
     { char stack_marker; game_stack_note("irq-poll", &stack_marker); }
     yield_to_main(GLUE_YIELD_IRQPOLL);
+}
+
+/* STOP #imm: load SR, then halt until an interrupt is taken. The 68K executes
+ * nothing meanwhile, so the game fiber yields scanline by scanline while the
+ * scheduler advances the machine; the scheduler delivers V-int/H-int as soon
+ * as the new mask permits (glue_own_interrupt / the latched V-int). Execution
+ * resumes at the instruction after STOP once one handler has completed, which
+ * is where the handler's RTE returns to on hardware.
+ *
+ * Inside an interrupt handler a STOP only loads SR: an atomic handler cannot
+ * let the scheduler run, and one on the game fiber is not woken here (local
+ * change note: handlers on the fiber nest, see glue_own_interrupt). STOP with the mask at 7 waits forever, as on a
+ * Genesis (no NMI source). */
+void genesis_stop_until_interrupt(uint16_t sr_imm)
+{
+    g_cpu.SR = sr_imm;
+    if (s_in_vblank_service || s_irq_in_progress || !s_main_fiber)
+        return;
+    const uint64_t start = s_irq_deliveries;
+    while (s_irq_deliveries == start) {
+        s_watchdog_counter = 0;
+        { char stack_marker; game_stack_note("stop", &stack_marker); }
+        yield_to_main(GLUE_YIELD_IRQPOLL);
+    }
+}
+
+/* TRAP #n (vector $20-$2F) as a real 68000 exception: push the return PC and
+ * SR on the supervisor stack, set S (clear T), and run the vector's handler as
+ * a nested call that ends at its RTE. The generated RTE pops SR and PC and
+ * raises g_rte_pending, which is redirected to a local flag here so only this
+ * handler's call chain unwinds. Generated code continues inline when the
+ * handler resumed at return_pc; a handler that rewrote its frame returns
+ * elsewhere, which becomes a tail call (return value 1 tells the caller to
+ * return). A user-mode TRAP would need the USP/SSP swap, which the runtime
+ * does not model, so it stops explicitly. */
+int m68k_trap_exception(uint8_t vec, uint32_t return_pc)
+{
+    const uint16_t sr = g_cpu.SR;
+    if (!(sr & 0x2000u)) {
+        fprintf(stderr, "[TRAP] vector %u from user mode (SR=%04X, return $%06X): "
+                "supervisor stack switch not modelled - abort\n",
+                (unsigned)vec, (unsigned)sr, (unsigned)(return_pc & 0xFFFFFFu));
+        fflush(stderr);
+        abort();
+    }
+    const uint32_t handler = m68k_read32((uint32_t)vec * 4u) & 0xFFFFFFu;
+    g_cpu.A[7] -= 4; m68k_write32(g_cpu.A[7], return_pc & 0xFFFFFFu);
+    g_cpu.A[7] -= 2; m68k_write16(g_cpu.A[7], sr);
+    g_cpu.SR = (uint16_t)((sr | 0x2000u) & ~0x8000u);
+    int trap_rte = 0;
+    int *saved_rte_ptr = g_rte_pending_ptr;
+    g_rte_pending_ptr = &trap_rte;
+    const uint32_t frame_sp = g_cpu.A[7];
+    recomp_call_addr(handler);
+    g_rte_pending_ptr = saved_rte_ptr;
+    /* Local change: a handler may drop the saved SR (ADDQ.L #2,A7) and return
+     * with RTS, using TRAP as a plain subroutine call (Aero Blasters' TRAP #2
+     * at $07EE0C). On a 68000 the RTS pops the return PC and execution goes
+     * on with whatever SR the handler left. Generated code leaves the RTS
+     * slot for the caller to pop, so the return PC is still on the stack. */
+    if (!trap_rte && g_cpu.A[7] == frame_sp + 2u) {
+        const uint32_t ret = m68k_read32(g_cpu.A[7]) & 0xFFFFFFu;
+        g_cpu.A[7] += 4;
+        if (ret == (return_pc & 0xFFFFFFu))
+            return 0;
+        recomp_tail_call(ret);
+        return 1;
+    }
+    if (!trap_rte) {
+        fprintf(stderr, "[TRAP] handler $%06X for vector %u returned without RTE - abort\n",
+                (unsigned)handler, (unsigned)vec);
+        fflush(stderr);
+        abort();
+    }
+    if ((g_cpu.PC & 0xFFFFFFu) == (return_pc & 0xFFFFFFu))
+        return 0;
+    recomp_tail_call(g_cpu.PC & 0xFFFFFFu);
+    return 1;
 }
 
 /* Called from main loop: start the game frame. With interleave mode,
@@ -1512,6 +2104,10 @@ void glue_restart_game_fiber(uint32_t resume_pc)
     s_game_stack_last_report = 0;
     g_rte_pending = 0;
     s_yield_site = GLUE_YIELD_NONE;
+    /* Local change: a fiber abandoned inside a floor run never leaves it;
+     * the fresh fiber starts outside the floor. */
+    s_in_floor = 0;
+    g_m68ki_rte_any_level = 0;
 
     /* Reset in place: same engine-owned stack mapping, so the fiber's stack
      * range never changes for the life of the process (fiber snapshots are
@@ -1624,6 +2220,62 @@ static inline void spin_check(uint32_t byte_addr, int is_write)
 }
 
 
+/* HV counter ($C00008-$C0000F) read during ATOMIC interrupt service. The
+ * scheduler is parked until the handler returns, so the VDP's scanline is
+ * frozen; a handler that waits for a raster position (Landstalker polls the
+ * V counter with interrupts masked) would spin forever. Derive the position
+ * from the cycles the handler has executed since delivery instead: NTSC 488
+ * 68K cycles per line, 262 lines, V counter = line & $FF and H counter scaled
+ * across the line, matching gvdp_read_hv_counter's approximation of V. Outside
+ * atomic service this returns 0 and the VDP model answers as before. */
+static int service_hv_read(uint32_t byte_addr, uint16_t *out)
+{
+    if (!s_in_vblank_service || (byte_addr & 0xFFFFF8u) != 0xC00008u)
+        return 0;
+    const uint32_t elapsed = g_audio_cycle_counter - s_svc_cyc0;
+    const uint32_t line = (s_svc_line0 + elapsed / 488u) % 262u;
+    const uint32_t h = (elapsed % 488u) * 256u / 488u;
+    *out = (uint16_t)(((line & 0xFFu) << 8) | (h & 0xFFu));
+    return 1;
+}
+
+/* Local change: 68K polling of a Z80 RAM flag across bus request/release.
+ * A driver handshake like Thunder Force II's requests the Z80 bus, reads a
+ * busy flag in Z80 RAM, and if it is still set releases the bus and retries at
+ * once. On hardware the Z80 runs during the short release window; here it
+ * only advances in scheduler slices, which never see the bus released when
+ * release and re-request fall in the same chunk, so the flag never clears.
+ * When the bus is released right after repeated reads of one Z80 RAM address
+ * within a frame, yield so one scanline passes with the Z80 running. Reads of
+ * the SMPS mailbox ($A01FFD/$A01FFF) keep their own handling above. */
+static uint32_t s_z80ram_poll_addr  = 0;
+static int      s_z80ram_poll_count = 0;
+static uint64_t s_z80ram_poll_frame = 0;
+static void z80ram_poll_note(uint32_t byte_addr)
+{
+    if (byte_addr < 0xA00000u || byte_addr >= 0xA02000u)
+        return;
+    /* Local change: the mailbox counts too when it is read with the bus held
+     * (see the mailbox poll in m68k_read8). */
+    if ((byte_addr == 0xA01FFDu || byte_addr == 0xA01FFFu) && !g_machine.bus.z80_busreq)
+        return;
+    if (byte_addr == s_z80ram_poll_addr && g_frame_count == s_z80ram_poll_frame) {
+        s_z80ram_poll_count++;
+    } else {
+        s_z80ram_poll_addr = byte_addr;
+        s_z80ram_poll_count = 1;
+        s_z80ram_poll_frame = g_frame_count;
+    }
+}
+static void z80_bus_release_poll_yield(void)
+{
+    if (s_z80ram_poll_count < 3 || g_frame_count != s_z80ram_poll_frame) return;
+    if (!s_interleave_active || s_in_vblank_service || !s_main_fiber) return;
+    s_watchdog_counter = 0;
+    { char stack_marker; game_stack_note("z80-release-poll", &stack_marker); }
+    yield_to_main(GLUE_YIELD_Z80POLL);
+}
+
 uint16_t m68k_read16(uint32_t byte_addr)
 {
     byte_addr &= 0xFFFFFFu;
@@ -1636,6 +2288,8 @@ uint16_t m68k_read16(uint32_t byte_addr)
     }
     spin_check(byte_addr, 0);
     HYBRID_BUMP_CYCLES();
+    z80ram_poll_note(byte_addr);
+    { uint16_t hv; if (service_hv_read(byte_addr, &hv)) return hv; }
     return gbus_read16(&g_machine.bus, byte_addr);
 }
 
@@ -1685,6 +2339,22 @@ uint8_t m68k_read8(uint32_t byte_addr)
      * resolving (corrupted Z80 state, dead driver), return 0 so we
      * don't hang. Counter resets across distinct read addresses. */
     if (byte_addr == 0xA01FFDu || byte_addr == 0xA01FFFu) {
+        if (g_machine.bus.z80_busreq) {
+            /* Local change: the 68K holds the Z80 bus, so the Z80 cannot
+             * clear the mailbox while the fiber is parked here: yielding
+             * only stalls (and the bus-request reads between polls reset
+             * the fallback streak, so it never ended). Read it; a loop that
+             * releases the bus and retries yields at the release instead
+             * (z80_bus_release_poll_yield), giving the Z80 a scanline.
+             * Gunstar Heroes' V-int sound update polls like this; it used
+             * to run only atomically, where this read returns 0 below. */
+            if (s_interleave_active && !s_in_vblank_service) {
+                s_z80poll_last_addr = 0;
+                s_z80poll_streak    = 0;
+            } else {
+                return 0x00u;
+            }
+        } else
         if (s_interleave_active && !s_in_vblank_service) {
             if (byte_addr == s_z80poll_last_addr) {
                 if (++s_z80poll_streak > 256) {
@@ -1708,6 +2378,10 @@ uint8_t m68k_read8(uint32_t byte_addr)
         s_z80poll_streak    = 0;
     }
     HYBRID_BUMP_CYCLES();
+    z80ram_poll_note(byte_addr);
+    { uint16_t hv;
+      if (service_hv_read(byte_addr, &hv))
+          return (byte_addr & 1) ? (uint8_t)(hv & 0xFFu) : (uint8_t)(hv >> 8); }
     cc_bool hi = (byte_addr & 1) == 0;
     cc_bool lo = !hi;
     cc_u16f word = gbus_read16(&g_machine.bus, byte_addr & ~1u);
@@ -1753,6 +2427,7 @@ void m68k_write16(uint32_t byte_addr, uint16_t val)
         g_mem_write_trace_fn(byte_addr + 1u, (uint8_t)val,        g_audio_cycle_counter);
     }
     gbus_write16(&g_machine.bus, byte_addr, val);
+    if (byte_addr == 0xA11100u && !(val & 0x0100u)) z80_bus_release_poll_yield();
 }
 
 void m68k_write8(uint32_t byte_addr, uint8_t val)
@@ -1772,6 +2447,7 @@ void m68k_write8(uint32_t byte_addr, uint8_t val)
     if (g_mem_write_trace_fn)
         g_mem_write_trace_fn(byte_addr, val, g_audio_cycle_counter);
     gbus_write8(&g_machine.bus, byte_addr, val);
+    if (byte_addr == 0xA11100u && !(val & 0x01u)) z80_bus_release_poll_yield();
 }
 
 void m68k_write32(uint32_t byte_addr, uint32_t val)
@@ -1948,6 +2624,33 @@ static int is_bra_w_trampoline(uint32_t addr)
  * not re-enter dispatch), but never recurse the floor defensively. */
 static int s_in_floor = 0;
 
+/* Local change: one nested floor run from interrupt context. The main program
+ * can sit inside a long floor run (a capsule yields scanline by scanline), and
+ * the interrupt handlers delivered meanwhile are native code that can miss
+ * too. Declining those skipped that part of the handler every time: The
+ * Revenge of Shinobi's V-blank dispatches through a table at $00C674
+ * (JMP (A5) to $00C6B4 / $00C6D4) that the recompiler does not follow. A
+ * nested run is allowed once, in exception context only; the interpreter's
+ * run state is saved around it so the outer run resumes untouched. */
+typedef struct FloorInterpCtx {
+    uint32_t bad_pc; uint16_t bad_op; uint64_t insn_count; int exit_rte;
+    int discover_count; uint32_t discover[M68KI_MAX_DISCOVER];
+} FloorInterpCtx;
+static void floor_ctx_save(FloorInterpCtx *c)
+{
+    c->bad_pc = g_m68ki_bad_pc; c->bad_op = g_m68ki_bad_op;
+    c->insn_count = g_m68ki_insn_count; c->exit_rte = g_m68ki_exit_rte;
+    c->discover_count = g_m68ki_discover_count;
+    memcpy(c->discover, g_m68ki_discover, sizeof(uint32_t) * (size_t)c->discover_count);
+}
+static void floor_ctx_restore(const FloorInterpCtx *c)
+{
+    g_m68ki_bad_pc = c->bad_pc; g_m68ki_bad_op = c->bad_op;
+    g_m68ki_insn_count = c->insn_count; g_m68ki_exit_rte = c->exit_rte;
+    g_m68ki_discover_count = c->discover_count;
+    memcpy(g_m68ki_discover, c->discover, sizeof(uint32_t) * (size_t)c->discover_count);
+}
+
 /* ── Coverage manifest ──────────────────────────────────────────────────────
  * Records every in-ROM address the floor executed (the missed entry + the
  * JSR/BSR/JMP subtree it traversed) to floor_coverage.toml, deduplicated across
@@ -2081,12 +2784,15 @@ void genesis_log_dispatch_miss(uint32_t addr)
      * charter: interpreter fallback is fine, silent corruption is defeat).
      *
      * Default OFF (GENESIS_FLOOR); enabled per game where validated. */
-    if (floor_enabled() && !s_in_floor && !floor_blacklisted(addr)) {
+    const int floor_nested = s_in_floor == 1 && g_rte_pending_ptr != &s_rte_real;
+    if (floor_enabled() && (!s_in_floor || floor_nested) && !floor_blacklisted(addr)) {
         uint32_t rl = g_game_spec.expected_rom_size
                           ? g_game_spec.expected_rom_size : (uint32_t)sizeof(g_rom);
         /* The native loose-A7 return the caller (JSR site / enclosing JSR) is
          * about to pop — the capsule must return exactly here to be safe. */
-        uint32_t expected_ret = glue_peek32(g_cpu.A[7]) & 0xFFFFFFu;
+        /* Local change: on the supervisor stack, also for user-mode code. */
+        const uint32_t floor_ssp = (g_cpu.SR & 0x2000u) ? g_cpu.A[7] : g_cpu.USP;
+        uint32_t expected_ret = glue_peek32(floor_ssp) & 0xFFFFFFu;
         uint32_t run_at = addr;
 
         /* RAM-resident computed target: follow the JMP/JSR trampoline chain
@@ -2108,20 +2814,66 @@ void genesis_log_dispatch_miss(uint32_t addr)
              * behavior. Keep the successful path, but roll CPU state back on
              * every declined path so A7 and caller registers cannot leak. */
             M68KState floor_cpu_checkpoint = g_cpu;
-            s_in_floor = 1;
+            const uint32_t floor_entry_sp = floor_ssp;
+            static FloorInterpCtx floor_outer;   /* nesting is one level deep */
+            if (floor_nested) floor_ctx_save(&floor_outer);
+#define FLOOR_LEAVE() do { if (floor_nested) floor_ctx_restore(&floor_outer); } while (0)
+            ++s_in_floor;
+            /* Local change: inside an exception handler, an RTE ends the run
+             * even after a stack switch (see g_m68ki_rte_any_level). */
+            const int floor_saved_any = g_m68ki_rte_any_level;
+            g_m68ki_rte_any_level = (g_rte_pending_ptr != &s_rte_real);
             M68kiStatus st = m68k_interp_run_framed(run_at, &exit_pc);
-            s_in_floor = 0;
+            g_m68ki_rte_any_level = floor_saved_any;
+            --s_in_floor;
 
+            if (st == M68KI_OK && g_m68ki_exit_rte) {
+                /* Local change: the missed target was an exception handler
+                 * that ended in RTE at its entry frame. Treat it exactly like
+                 * a generated RTE: SR/PC already popped, raise g_rte_pending
+                 * so the delivering code (interrupt service / TRAP) unwinds. */
+                floor_record_coverage(addr, addr);
+                for (int i = 0; i < g_m68ki_discover_count; i++)
+                    floor_record_coverage(g_m68ki_discover[i], addr);
+                runtime_evidence_sync(RT_EVIDENCE_FLOOR_COVERAGE);
+                rte_signal_popped();   /* the interpreter's RTE already swapped stacks */
+                FLOOR_LEAVE();
+                return;
+            }
             if (st == M68KI_OK) {
                 int plausible = exit_pc && !(exit_pc & 1u) &&
                                 (exit_pc < rl || exit_pc >= RAM_BASE);
-                if (plausible && exit_pc == expected_ret) {
+                /* Local change: a run that returns ABOVE its entry stack level
+                 * is a real return, not corruption, when the address returned
+                 * to directly follows a JSR/BSR. Everything between the entry
+                 * A7 and the exit slot was popped by the run:
+                 *   - locals and saved registers of the routine it was entered
+                 *     in the middle of (the continuation after a TRAP with an
+                 *     inline parameter word, as in Landstalker), and
+                 *   - return addresses of callers it returned past (a
+                 *     skip-return: Phelios discards a JSR's return and returns
+                 *     to the BSR above it; Landstalker's $012530 skips two).
+                 * Each such return address belongs to a native C caller that
+                 * must not resume: count them (ROM addresses that directly
+                 * follow a JSR/BSR) and raise g_rte_pending once per slot, as
+                 * generated code does for a skip-return. The other words are
+                 * data and unwind nothing. */
+                int mid_routine_return = 0;
+                if (plausible && exit_pc != expected_ret &&
+                    g_cpu.A[7] > floor_entry_sp &&
+                    g_cpu.A[7] - floor_entry_sp <= 0x400u &&
+                    rte_target_follows_call(exit_pc)) {
+                    g_rte_pending += count_return_slots(floor_entry_sp, g_cpu.A[7], 1);
+                    mid_routine_return = 1;
+                }
+                if (plausible && (exit_pc == expected_ret || mid_routine_return)) {
                     /* Clean balanced return to the native continuation. Manifest
                      * the entry + its call/jump subtree as real code leads. */
                     floor_record_coverage(addr, addr);
                     for (int i = 0; i < g_m68ki_discover_count; i++)
                         floor_record_coverage(g_m68ki_discover[i], addr);
                     runtime_evidence_sync(RT_EVIDENCE_FLOOR_COVERAGE);
+                    FLOOR_LEAVE();
                     return;  /* handled; native caller performs the single A7 pop */
                 }
                 floor_unsafe_record(addr, run_at, exit_pc, expected_ret,
@@ -2138,6 +2890,8 @@ void genesis_log_dispatch_miss(uint32_t addr)
                         "opcode $%04X at $%06X) — target not runnable code; blacklisted\n",
                         addr, run_at, (int)st, g_m68ki_bad_op, g_m68ki_bad_pc);
             }
+            FLOOR_LEAVE();
+#undef FLOOR_LEAVE
         }
     }
 
@@ -2392,6 +3146,12 @@ typedef struct GlueRbSched {
     uint8_t  controller1, controller2;
     int32_t  vblank_fired, vblank_executed;
     int32_t  rte_real, rte_dummy, rte_ptr_is_dummy;
+    /* Local change: g_rte_pending_ptr may point at a TRAP's flag on the game
+     * fiber's stack (m68k_trap_exception). Kept as its distance below the
+     * stack top, so a state saved while the game waits inside a TRAP (the
+     * Phantasy Star IV battle menu) restores it; 0 = not on the fiber. */
+    uint32_t rte_ptr_fiber_off;
+    int32_t  rte_any_level;
     int32_t  early_return;
     int32_t  in_vblank_service, game_running;
     uint32_t game_fiber_resume_pc;
@@ -2439,6 +3199,10 @@ size_t glue_rb_sched_save(void *dst, size_t cap)
     s.rte_real             = s_rte_real;
     s.rte_dummy            = s_rte_dummy;
     s.rte_ptr_is_dummy     = g_rte_pending_ptr == &s_rte_dummy;
+    { uintptr_t lo, top, p = (uintptr_t)g_rte_pending_ptr;
+      if (glue_rb_fiber_stack_range(&lo, &top) == 0 && p >= lo && p < top)
+          s.rte_ptr_fiber_off = (uint32_t)(top - p); }
+    s.rte_any_level        = g_m68ki_rte_any_level;
     s.early_return         = g_early_return;
     s.in_vblank_service    = s_in_vblank_service;
     s.game_running         = s_game_running;
@@ -2492,6 +3256,11 @@ int glue_rb_sched_load(const void *src, size_t len)
     s_rte_real                  = s.rte_real;
     s_rte_dummy                 = s.rte_dummy;
     g_rte_pending_ptr           = s.rte_ptr_is_dummy ? &s_rte_dummy : &s_rte_real;
+    { uintptr_t lo, top;
+      if (s.rte_ptr_fiber_off && glue_rb_fiber_stack_range(&lo, &top) == 0 &&
+          s.rte_ptr_fiber_off <= top - lo)
+          g_rte_pending_ptr = (int *)(top - s.rte_ptr_fiber_off); }
+    g_m68ki_rte_any_level       = s.rte_any_level;
     g_early_return              = s.early_return;
     s_in_vblank_service         = s.in_vblank_service;
     s_game_running              = s.game_running;
@@ -2582,7 +3351,30 @@ uint64_t glue_rb_exec_digest(uint64_t h)
     return h;
 }
 
+/* Local change: 1 when the game fiber's stack is at the fixed address that
+ * makes execution states portable across runs of one build (main.c). */
+int glue_game_fiber_stack_fixed(void)
+{
+    return s_game_fiber && fiber_stack_is_fixed(s_game_fiber);
+}
+
 int glue_rb_fiber_stack_range(uintptr_t *lo, uintptr_t *top)
 {
     return s_game_fiber ? fiber_stack_range(s_game_fiber, lo, top) : -1;
+}
+
+/* Local change: debug helper for the GENESIS_VDP_DEBUG screenshot line. */
+void genesis_dbg_cpu(uint32_t *pc, uint32_t *sp, uint16_t *sr)
+{ *pc = g_cpu.PC; *sp = g_cpu.A[7]; *sr = g_cpu.SR; fprintf(stderr, " deliv=%llu", (unsigned long long)s_irq_deliveries); }
+void genesis_dbg_snd(void)
+{
+    extern unsigned g_snddbg_ym68, g_snddbg_ymz80, g_snddbg_psg;
+    int nz = 0; for (int i = 0; i < 0x2000; i++) nz += g_machine.bus.z80_ram[i] != 0;
+    extern uint32_t machine_z80_pc(void);
+    fprintf(stderr, " | z80pc=%04X", (unsigned)machine_z80_pc());
+    { extern unsigned g_snddbg_68kz; fprintf(stderr, " 68kz=%u", g_snddbg_68kz); }
+    { extern unsigned g_snddbg_psgval[256]; fprintf(stderr, " psgv:"); for (int i = 0; i < 256; i++) if (g_snddbg_psgval[i]) fprintf(stderr, " %02X:%u", i, g_snddbg_psgval[i]); }
+    fprintf(stderr, " | ym68=%u ymz80=%u z80psg=%u z80nz=%d rst_off=%d busreq=%d",
+            g_snddbg_ym68, g_snddbg_ymz80, g_snddbg_psg, nz,
+            g_machine.bus.z80_reset_off, g_machine.bus.z80_busreq);
 }

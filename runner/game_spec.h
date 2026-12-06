@@ -268,11 +268,26 @@ typedef struct GameSpec {
      * launch is then refused. NULL = nothing to adopt. */
     int       (*netplay_config_adopt)(const char *line);
 
+    /* Local change: the console region this cartridge was sold for, when the
+     * header gets it wrong. 'J' = Japanese NTSC console ($A10001 version $00),
+     * 'U' = overseas NTSC console ($80), 0 = decide from the header region
+     * (machine_apply_header_region). Atomic Robo-Kid (Japan) says "U" in its
+     * header but draws its story text only on a Japanese console. */
+    char        console_region;
+
     /* Verified-clean native overrides. Native builds typically run
      * with size=0 (everything stays as recompiled C); oracle builds
      * use this to swap interpreter execution for native execution
      * one function at a time during divergence hunting. NULL+0 is
      * legal and means "no overrides". */
+
+    /* Local change: run the whole game on the Tier-3 interpreter, as
+     * GENESIS_FORCE_INTERP=1 does (the variable still overrides: =0 turns
+     * it off). For games whose control flow the native call stack cannot
+     * follow: Darius II's V-int is a task scheduler that switches between
+     * per-task stacks and RTSes into its tasks; DJ Boy's handlers resume
+     * the main program elsewhere on most frames. */
+    int         force_interp;
 } GameSpec;
 
 /*

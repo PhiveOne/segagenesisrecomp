@@ -141,6 +141,13 @@ void glue_yield_for_interrupt_poll(void);
 void m68k_trap_vector(uint8_t vec);
 void m68k_illegal_trap(uint32_t pc, uint16_t opcode);
 
+/* TRAP #n as a 68000 exception (vectors $20-$2F). Pushes return_pc then SR on
+ * the supervisor stack, sets S, and runs the vector's handler to its RTE as a
+ * nested call. Returns 0 when the handler resumed at return_pc (generated code
+ * continues inline), or 1 when it returned elsewhere: a tail call to that PC
+ * is then scheduled and the caller must return. */
+int m68k_trap_exception(uint8_t vec, uint32_t return_pc);
+
 /* RESET pulses the external /RESET line. Re-initialise external devices
  * (Z80, YM2612, PSG) here if needed. Sonic 1's boot path issues this
  * once at startup, before runtime_init() has finished setting up the
@@ -184,6 +191,30 @@ extern int g_dbg_b88_count;   /* incremented at start of func_000B88 */
  * management is handled by force-restoring A7 in glue_service_vblank(). */
 extern int *g_rte_pending_ptr;
 #define g_rte_pending (*g_rte_pending_ptr)
+/* Local change: raise g_rte_pending for an RTE inside an exception handler;
+ * in the main program treat the RTE as a return or a jump (see glue.c). */
+void genesis_rte_signal(void);
+/* Local change: number of return slots an RTS skips when its routine popped
+ * `bytes` beyond its own frame (the range just below A7). Counts return
+ * addresses there instead of assuming every 4 bytes is one (see glue.c). */
+int genesis_skipped_return_slots(int bytes);
+/* Local change: an RTS reached while the routine still has bytes of its own
+ * pushed: pops the top longword and tail-jumps there when it is ROM code that
+ * is not a return address (PEA target / RTS). Returns 1 if it did (see glue.c). */
+int genesis_rts_to_pushed_code(void);
+/* Local change: run code addresses a callee left pushed above its return
+ * slot, as the 68000's RTS chain would (see glue.c). */
+void genesis_run_pushed_continuations(uint32_t slot);
+/* Local change: called after an instruction that can lower the interrupt
+ * mask; takes a latched V-int the new mask allows (see glue.c). */
+void genesis_sr_changed(void);
+/* Local change: after LEA/MOVEA loads A7 from a source other than A7. If the
+ * main program emptied its stack, restarts it at next_pc (does not return). */
+void genesis_sp_reload(uint32_t next_pc);
+/* The same, given A7 before the load: a reload to the value A7 already had
+ * discards nothing (Ristar's main loop does MOVEA.L #$FFFE00,A7 each pass)
+ * and is ignored. */
+void genesis_sp_reload_from(uint32_t next_pc, uint32_t prev_sp);
 
 /* Stack-slot accounting carried between generated functions joined by a
  * tail-dispatch edge. Generated code defines this alongside its dispatch
@@ -225,6 +256,9 @@ extern uint64_t g_native_span_count;
 extern uint32_t g_cycle_accumulator;
 extern uint32_t g_vblank_threshold;
 void glue_check_vblank(void);
+/* Local change: the same, at an instruction boundary whose next 68000 PC is
+ * known; an interrupt taken here pushes that PC in its exception frame. */
+void glue_check_vblank_at(uint32_t next_pc);
 
 /* Audio event-queue cycle stamp. Bumped per-instruction by the generator
  * (same cycle-table source as g_cycle_accumulator). Monotonic within a

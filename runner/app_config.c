@@ -42,6 +42,13 @@ void app_config_defaults(void)
     g_app_config.rewind_depth     = 60;
     g_app_config.rewind_interval  = 6;
     g_app_config.replay_diagnostics = 1;
+    g_app_config.integer_scale    = 0;
+    g_app_config.audio_enabled    = 1;
+    g_app_config.menu_dim         = 60;
+    g_app_config.menu_opacity     = 90;
+    g_app_config.pause_in_menu    = 1;
+    g_app_config.edge_hud         = 0;
+    g_app_config.cheats_enabled   = 1;
 }
 
 /* ---- tiny ini helpers ---------------------------------------------------- */
@@ -113,6 +120,7 @@ int app_config_load(const char *path)
             else if (!strcmp(name, "mods.widescreen")) section = 3;
             else if (!strcmp(name, "rewind"))   section = 4;
             else if (!strcmp(name, "mods.diagnostics")) section = 5;
+            else if (!strcmp(name, "menu"))     section = 6;
             else if (!strcmp(name, "input.p1")) section = 10;
             else if (!strcmp(name, "input.p2")) section = 11;
             else if (!strcmp(name, "input.p3")) section = 12;
@@ -142,8 +150,10 @@ int app_config_load(const char *path)
             }
             else if (!strcmp(key, "widescreen"))       g_app_config.widescreen       = atoi(val);
             else if (!strcmp(key, "widescreen_cells")) g_app_config.widescreen_cells = atoi(val);
+            else if (!strcmp(key, "integer_scale"))    g_app_config.integer_scale    = atoi(val) != 0;
         } else if (section == 1) {
             if (!strcmp(key, "volume")) g_app_config.volume = atoi(val);
+            else if (!strcmp(key, "enabled")) g_app_config.audio_enabled = atoi(val) != 0;
         } else if (section == 2) {
             if (!strcmp(key, "skip_launcher")) g_app_config.skip_launcher = atoi(val);
         } else if (section == 3) {
@@ -158,6 +168,14 @@ int app_config_load(const char *path)
             else if (!strcmp(key, "interval")) g_app_config.rewind_interval = atoi(val);
         } else if (section == 5) {
             if (!strcmp(key,"enabled")) g_app_config.replay_diagnostics=atoi(val)!=0;
+        } else if (section == 6) {
+            int v = atoi(val);
+            if (v < 0) v = 0;
+            if      (!strcmp(key, "dim"))           g_app_config.menu_dim      = v > 100 ? 100 : v;
+            else if (!strcmp(key, "opacity"))       g_app_config.menu_opacity  = v > 100 ? 100 : v;
+            else if (!strcmp(key, "pause_in_menu")) g_app_config.pause_in_menu = v != 0;
+            else if (!strcmp(key, "edge_hud"))      g_app_config.edge_hud      = v != 0;
+            else if (!strcmp(key, "cheats"))        g_app_config.cheats_enabled = v != 0;
         } else if (section >= 10 && section < 10 + INPUT_MAX_PLAYERS) {
             PlayerInput *pi = &g_input_map.p[section - 10];
             if      (!strcmp(key, "device"))   pi->device       = atoi(val);
@@ -208,9 +226,15 @@ int app_config_save(const char *path)
     fprintf(f, "linear_filter = %d\n",    g_app_config.linear_filter);
     fprintf(f, "internal_scale = %d\n",   g_app_config.internal_scale);
     fprintf(f, "widescreen = %d\n",       g_app_config.widescreen);
-    fprintf(f, "widescreen_cells = %d\n\n", g_app_config.widescreen_cells);
+    fprintf(f, "widescreen_cells = %d\n", g_app_config.widescreen_cells);
+    fprintf(f, "integer_scale = %d\n\n",  g_app_config.integer_scale);
     fprintf(f, "[audio]\n");
+    fprintf(f, "enabled = %d\n",           g_app_config.audio_enabled);
     fprintf(f, "volume = %d\n\n",         g_app_config.volume);
+    /* Local change: in-game ESC menu settings (runner/pause_menu.c). */
+    fprintf(f, "[menu]\ndim = %d\nopacity = %d\npause_in_menu = %d\nedge_hud = %d\ncheats = %d\n\n",
+            g_app_config.menu_dim, g_app_config.menu_opacity,
+            g_app_config.pause_in_menu, g_app_config.edge_hud, g_app_config.cheats_enabled);
     fprintf(f, "[launcher]\n");
     fprintf(f, "skip_launcher = %d\n\n",  g_app_config.skip_launcher);
     fprintf(f, "[rewind]\nenabled = %d\ndepth = %d\ninterval = %d\n\n",

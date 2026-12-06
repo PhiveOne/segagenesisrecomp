@@ -18,14 +18,49 @@
 
 #include <SDL2/SDL.h>
 #include <stdio.h>
+#include <string.h>
 
 static SDL_GameController *s_pad[INPUT_MAX_PLAYERS];
 static SDL_JoystickID s_pad_jid[INPUT_MAX_PLAYERS] = { -1, -1, -1, -1, -1, -1 };
+static SDL_JoystickGUID s_pad_guid[INPUT_MAX_PLAYERS];
 static unsigned s_player_limit = 2;
+
+/* Local change: a pad that SDL_GameControllerOpen rejects at startup used to
+ * be dropped for the whole session.  The Nintendo Switch Pro Controller hits
+ * this with "Couldn't setup USB mode": SDL's HIDAPI driver has to send the
+ * HID feature report that switches the pad from Bluetooth to USB protocol,
+ * and that write fails when the pad has just woken up.  The pad is openable
+ * a moment later, so keep the device index and retry from the main loop.
+ * Without this, a generic port's controls look completely dead. */
+static int s_retry_index[INPUT_MAX_PLAYERS];
+static int s_retry_count = 0;
+static Uint32 s_retry_tick = 0;
+static int s_retry_attempts = 0;
+static int s_retry_gave_up = 0;
+
+#define GP_RETRY_INTERVAL_MS 500u
+#define GP_RETRY_MAX_ATTEMPTS 12
 
 /* Edge-triggered shoulder latches (consumed by main loop once per press). */
 static int s_pending_save = 0;
 static int s_pending_load = 0;
+
+static int gp_guid_equal(SDL_JoystickGUID a, SDL_JoystickGUID b)
+{
+    /* SDL 2.28 has no GUID comparison helper; SDL_JoystickGUID is 16 bytes. */
+    return memcmp(&a, &b, sizeof a) == 0;
+}
+
+static int note_retry_index(int joystick_index)
+{
+    for (int i = 0; i < s_retry_count; i++)
+        if (s_retry_index[i] == joystick_index) return 0;
+    if (s_retry_count < INPUT_MAX_PLAYERS) {
+        s_retry_index[s_retry_count++] = joystick_index;
+        return 1;
+    }
+    return 0;
+}
 
 static void open_pad_index(int joystick_index)
 {
@@ -40,6 +75,10 @@ static void open_pad_index(int joystick_index)
     if (!c) {
         fprintf(stderr, "[gamepad] SDL_GameControllerOpen(%d): %s\n",
                 joystick_index, SDL_GetError());
+        if (note_retry_index(joystick_index))
+            fprintf(stderr, "[gamepad] Joystick %d is not usable yet; keyboard input "
+                            "(arrows, Z/X/C, Return) still works. Retrying shortly.\n",
+                    joystick_index);
         return;
     }
     /* Don't open the same physical device twice (event + initial scan race). */
@@ -49,6 +88,7 @@ static void open_pad_index(int joystick_index)
     }
     s_pad[slot]     = c;
     s_pad_jid[slot] = jid;
+    s_pad_guid[slot] = SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(c));
     fprintf(stderr, "[gamepad] P%d: %s\n", slot + 1, SDL_GameControllerName(c));
 }
 
@@ -74,10 +114,53 @@ void gamepad_init_players(unsigned logical_players)
 {
     s_player_limit = logical_players ? logical_players : 2;
     if (s_player_limit > INPUT_MAX_PLAYERS) s_player_limit = INPUT_MAX_PLAYERS;
+    s_retry_count = 0;
+    s_retry_tick = 0;
+    s_retry_attempts = 0;
+    s_retry_gave_up = 0;
     /* Walk the already-attached joysticks so pads plugged in before the window
      * opened still work without waiting for a re-plug. */
     int n = SDL_NumJoysticks();
     for (int i = 0; i < n; i++) open_pad_index(i);
+}
+
+/* Local change: re-try the joysticks that SDL_GameControllerOpen refused at
+ * startup.  Call once per main-loop iteration; it rate-limits itself to one
+ * pass every 500 ms and gives up after 12 passes so a genuinely broken pad
+ * stops being polled.  Indexes are re-checked against the GUIDs of the pads
+ * already assigned, so a shifted device list is handled. */
+void gamepad_retry_open(void)
+{
+    if (s_retry_count == 0 || s_retry_gave_up) return;
+
+    Uint32 now = SDL_GetTicks();
+    if (s_retry_tick != 0 && now - s_retry_tick < GP_RETRY_INTERVAL_MS) return;
+    s_retry_tick = now;
+
+    if (++s_retry_attempts > GP_RETRY_MAX_ATTEMPTS) {
+        s_retry_gave_up = 1;
+        fprintf(stderr, "[gamepad] Giving up on %d joystick(s); keyboard input "
+                        "is still available.\n", s_retry_count);
+        return;
+    }
+
+    int kept = 0;
+    for (int i = 0; i < s_retry_count; i++) {
+        int idx = s_retry_index[i];
+        if (idx >= SDL_NumJoysticks()) continue;            /* unplugged */
+        SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(idx);
+        int already = 0;
+        for (int p = 0; p < INPUT_MAX_PLAYERS; p++) {
+            if (s_pad[p] && gp_guid_equal(guid, s_pad_guid[p])) { already = 1; break; }
+        }
+        if (already) continue;                              /* assigned meanwhile */
+        if (SDL_IsGameController(idx)) {
+            open_pad_index(idx);
+            if (s_pad[0] || s_pad[1]) continue;              /* opened: drop it */
+        }
+        s_retry_index[kept++] = idx;
+    }
+    s_retry_count = kept;
 }
 
 void gamepad_shutdown(void)
@@ -87,6 +170,9 @@ void gamepad_shutdown(void)
         s_pad[i]     = NULL;
         s_pad_jid[i] = -1;
     }
+    s_retry_count = 0;
+    s_retry_attempts = 0;
+    s_retry_gave_up = 0;
     s_pending_save = 0;
     s_pending_load = 0;
     s_player_limit = 2;

@@ -95,6 +95,15 @@ long m68k_interp_cov_dump(FILE *f);     /* ascending hex addrs, one per line; -1
 extern uint32_t g_m68ki_bad_pc;      /* PC of the offending instruction (UNIMPL) */
 extern uint16_t g_m68ki_bad_op;      /* opcode word of the offending instruction */
 extern uint64_t g_m68ki_insn_count;  /* instructions retired by the last run     */
+/* Local change: 1 when the last m68k_interp_run_framed ended with an RTE at its
+ * entry frame (an interrupt or TRAP handler reached through a dispatch miss),
+ * after executing that RTE (SR and PC popped), mirroring generated code. */
+extern int g_m68ki_exit_rte;
+/* Local change: set by the caller while running code inside an exception
+ * handler. An RTE with none of the run's own calls outstanding then ends the
+ * run at any stack level: a handler can switch stacks before RTE to resume
+ * the main program somewhere else (Thunder Force III's V-blank on Start). */
+extern int g_m68ki_rte_any_level;
 
 /* Coverage discovery: the distinct JSR/BSR/JMP targets traversed during the
  * last m68k_interp_run() — i.e. the missed function's call/jump subtree. The

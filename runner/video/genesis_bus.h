@@ -47,8 +47,12 @@ typedef struct GenesisBus {
     uint8_t  ym_mode;                   /* register $27                        */
     uint8_t  ym_status;                 /* timer overflow flags, bits 1..0     */
     uint8_t  ym_timer_b_running;
+    uint8_t  ym_timer_a_running;        /* local change: timer A (see .c)     */
+    uint16_t ym_timer_a;                /* registers $24 (bits 9..2) / $25    */
     uint64_t ym_timer_b_deadline;       /* absolute scheduler master cycles    */
     uint64_t ym_timer_b_period;         /* cached period in master cycles      */
+    uint64_t ym_timer_a_deadline;       /* absolute scheduler master cycles    */
+    uint64_t ym_timer_a_period;         /* period in master cycles             */
 
     /* Controllers / I-O. */
     uint16_t pad[2];                    /* live button state (GPAD_* bits, 12) */
@@ -80,6 +84,10 @@ void gbus_init(GenesisBus *b, GVDP *vdp);
 /* Parse battery-SRAM geometry from the ROM header. Must run AFTER g_rom is
  * populated (glue_init) — gbus_init runs before the ROM copy exists. */
 void gbus_sram_setup(GenesisBus *b);
+
+/* Loaded ROM length in bytes. SRAM whose range starts at or past it is
+ * mapped whether or not the game sets the $A130F1 overlay bit. */
+void gbus_set_rom_length(uint32_t len);
 
 /* Map battery SRAM over the inclusive byte range [start & ~1, end] when the
  * cart's standard header does NOT declare it (the Sonic 3 & Knuckles lock-on
