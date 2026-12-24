@@ -1,5 +1,6 @@
 #include "load_hold.h"
 #include "overlay_draw.h"
+#include <stdio.h>
 #include <string.h>
 
 static unsigned s_duration_ms = GENESIS_LOAD_HOLD_MS;   /* Local change */
@@ -51,16 +52,20 @@ int genesis_load_hold_visible(const GenesisLoadHold *h)
 }
 
 void genesis_load_hold_draw(const GenesisLoadHold *h, uint64_t now_ms,
-                            uint32_t *pixels)
+                            uint32_t *pixels, int opacity)
 {
-    const int w = GENESIS_LOAD_HOLD_WIDTH, height = GENESIS_LOAD_HOLD_HEIGHT;
+    const int w = GENESIS_LOAD_HOLD_WIDTH, height = GENESIS_LOAD_HOLD_HEIGHT, dot = 2;
     memset(pixels, 0, w * height * sizeof *pixels);
     if (!genesis_load_hold_visible(h)) return;
-    gen_ovl_fill_rect(pixels, w, height, 0, 0, w, height, 0xEC101A31u);
-    gen_ovl_stroke_rect(pixels, w, height, 0, 0, w, height, 0xFFF6C66Bu);
-    gen_ovl_draw_text(pixels, w, height, 12, 8, "Loading State...", 0xFFF2F1EAu, 1);
-    gen_ovl_fill_rect(pixels, w, height, 12, 24, w - 24, 6, 0xFF23324Cu);
+    /* Local change (2026-12-24): the family's hold bar (rh_ui_hold): a toast's navy at the menu opacity, no border */
+    gen_ovl_toast_back(pixels, w, height, opacity);
+    char text[40];
+    snprintf(text, sizeof text, "HOLD TO LOAD SLOT %d", h->slot);
+    gen_ovl_draw_text(pixels, w, height, (w - ((int)strlen(text) * 8 * dot - dot)) / 2, 8, text,
+                      GEN_OVL_TOAST_TEXT, dot);
+    gen_ovl_fill_rect(pixels, w, height, 12, 30, w - 24, 6, 0xFF2C303Au);   /* (the family's RH_UI_EMPTY) */
     int filled = s_duration_ms
         ? (int)((w - 24) * genesis_load_hold_elapsed(h, now_ms) / s_duration_ms) : w - 24;
-    gen_ovl_fill_rect(pixels, w, height, 12, 24, filled, 6, 0xFFF6C66Bu);
+    if (filled > w - 24) filled = w - 24;
+    gen_ovl_fill_rect(pixels, w, height, 12, 30, filled, 6, 0xFFFFC83Cu);   /* (RH_UI_ACCENT) */
 }

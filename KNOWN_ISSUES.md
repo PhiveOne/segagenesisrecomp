@@ -9,6 +9,28 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ## Open
 
+### SDL3 runner (2026-12-24): owner playtest pending; Android, MSVC and release packaging not moved
+
+- **What changed:** the runner moved from SDL2 to SDL3 with the recomp family's rendering standard
+  (C:\agent\SDL3_UPGRADE.md): Vulkan first, Direct3D 12 next, SDL's default last; the GPU row on the F10 card;
+  Graphics > Shader and Shader settings; toasts and the hold bar per C:\agent\RUNNER_MENUS.md section 1;
+  Ctrl + arrow moves the performance overlay. `LOCAL_CHANGES.md` has the record.
+- **Checked here (Linux, Mesa lavapipe/llvmpipe, Aero Blasters):** the framebuffer hashes of frames 300/600/900/1200
+  match the SDL2 build exactly; Vulkan renderer with the shader (CRT scanlines seen), the menus, mouse picking in the
+  menu, the toast and hold bar, Ctrl+arrow, the resolution-scale OpenGL path (HD_GPU active, same hashes), the
+  software path the refine run uses, and the sound (same length and level as SDL2 through the disk driver). The
+  Windows runner compiles and links against MinGW SDL3 (imports SDL3.dll). Not yet run on Windows.
+- **To do by the owner:** run UPDATE_RUNNERS.bat (it moves each port's CMakeLists.txt to SDL3 first, keeping the
+  SDL2 one as CMakeLists.sdl2.txt), then play: picture (log line `[VIDEO] renderer name=vulkan`), sound,
+  controller, pacing, fullscreen (borderless and exclusive), the Shader rows, toasts, Ctrl+arrows.
+- **Not moved (no Windows port uses them):** the Android build (`cmake/GenesisRecompAndroid.cmake` and the Java
+  activity still use the SDL2 sources in `external/SDL2`); the legacy MSVC title build (the VC SDL2 package in
+  `runner/external/SDL2`); release packaging expects SDL3.dll from an MSYS2 `mingw-w64-x86_64-SDL3` install
+  (`tools/package_title.py`), not from `.local/sdl3`. The engine's unit tests were moved to SDL3
+  (`tests/`, through `runner/sdl_compat3.h`) and compile, but were not run here.
+- **Shader note:** the game picture is a sub-rectangle of a 512x480 texture, so the shader's vignette is centred on
+  the texture rather than the picture (the other effects work per texel and are unaffected).
+
 ### Dynamite Headdy (USA, Europe): freezes on the TREASURE logo, watchdog crash at frame 1270 — HLE only; LLE boots; root cause open
 
 - **Symptom:** the generic drag-and-drop port in `.local/ports/Dynamite-Headdy-USA-Europe` (No-Intro dump, CRC32

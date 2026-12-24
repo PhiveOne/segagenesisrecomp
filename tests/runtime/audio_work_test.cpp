@@ -1,5 +1,5 @@
 #define SDL_MAIN_HANDLED
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

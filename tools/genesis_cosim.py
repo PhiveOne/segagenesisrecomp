@@ -91,7 +91,7 @@ class Inst:
         # ISOLATED per-instance cwd: settings.ini / saves / logs must not be
         # shared between the two instances (a shared build dir races boot-time
         # state -> nondeterminism + crashes). See project memory "rule out
-        # build-dir state". SDL2.dll still resolves from the exe's own dir.
+        # build-dir state". SDL3.dll still resolves from the exe's own dir.
         cwd = os.path.join(exe_dir, f"cosim_inst_{name}")
         os.makedirs(cwd, exist_ok=True)
         env = dict(os.environ)

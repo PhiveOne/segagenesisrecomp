@@ -1,5 +1,5 @@
 #define SDL_MAIN_HANDLED
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -108,7 +108,7 @@ int main(int argc, char **argv)
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, driver_hint);
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
     SDL_SetMainReady();
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {   /* (sdl_compat3.h: SDL2's 0 on success) */
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 2;
     }
@@ -121,12 +121,12 @@ int main(int argc, char **argv)
         SDL_Quit();
         return 2;
     }
-    Uint32 renderer_flags = (software && software[0] && software[0] != '0')
-        ? SDL_RENDERER_SOFTWARE : SDL_RENDERER_ACCELERATED;
-    SDL_Renderer *renderer = SDL_CreateRenderer(window, -1, renderer_flags);
+    /* Local change (SDL3): a renderer by name; "software" for the software flag */
+    const int want_software = software && software[0] && software[0] != '0';
+    SDL_Renderer *renderer = SDL_CreateRenderer(window, want_software ? SDL_SOFTWARE_RENDERER : NULL);
     if (!renderer) {
-        if (renderer_flags != 0)
-            renderer = SDL_CreateRenderer(window, -1, 0);
+        if (want_software)
+            renderer = SDL_CreateRenderer(window, NULL);
         if (!renderer) {
             fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
             SDL_DestroyWindow(window);

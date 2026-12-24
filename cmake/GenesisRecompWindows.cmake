@@ -1,36 +1,25 @@
 # Existing title lists may discover the legacy VC SDL package before including
 # the engine. Bind those imported targets to the selected MinGW installation.
+# Local change (SDL3, 2026-12-24; C:\agent\SDL3_UPGRADE.md): the runner is SDL3.
+# SDL3 comes from GENESIS_SDL3_ROOT (default: this checkout's .local/sdl3); the
+# GCC runtime DLLs still come from GENESIS_MINGW_ROOT (the compiler's prefix).
 include_guard(GLOBAL)
 if(NOT MINGW)
     return()
 endif()
 get_filename_component(_genesis_compiler_dir "${CMAKE_C_COMPILER}" DIRECTORY)
 get_filename_component(_genesis_mingw_default "${_genesis_compiler_dir}/.." REALPATH)
-set(GENESIS_MINGW_ROOT "${_genesis_mingw_default}" CACHE PATH "MinGW SDL/runtime prefix (also used by cross builds)")
-foreach(_component SDL2 SDL2main)
-    if(TARGET SDL2::${_component})
-        find_library(GENESIS_MINGW_${_component}_LIBRARY NAMES ${_component}
-            PATHS "${GENESIS_MINGW_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
-        if(_component STREQUAL SDL2)
-            set(_property IMPORTED_IMPLIB)
-        else()
-            set(_property IMPORTED_LOCATION)
-        endif()
-        set_property(TARGET SDL2::${_component} PROPERTY ${_property}
-            "${GENESIS_MINGW_${_component}_LIBRARY}")
-        foreach(_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-            set_property(TARGET SDL2::${_component} PROPERTY ${_property}_${_config}
-                "${GENESIS_MINGW_${_component}_LIBRARY}")
-        endforeach()
-        set_property(TARGET SDL2::${_component} PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-            "${GENESIS_MINGW_ROOT}/include/SDL2;${GENESIS_MINGW_ROOT}/include")
-    endif()
-endforeach()
+set(GENESIS_MINGW_ROOT "${_genesis_mingw_default}" CACHE PATH "MinGW runtime prefix (also used by cross builds)")
+get_filename_component(_genesis_sdl3_default "${CMAKE_CURRENT_LIST_DIR}/../.local/sdl3" ABSOLUTE)
+set(GENESIS_SDL3_ROOT "${_genesis_sdl3_default}" CACHE PATH "MinGW SDL3 prefix (include/SDL3, lib/cmake/SDL3, bin/SDL3.dll)")
+if(NOT TARGET SDL3::SDL3 AND EXISTS "${GENESIS_SDL3_ROOT}/lib/cmake/SDL3")
+    find_package(SDL3 CONFIG QUIET NO_DEFAULT_PATH PATHS "${GENESIS_SDL3_ROOT}/lib/cmake/SDL3")
+endif()
 
 function(genesisrecomp_windows_runtime target)
     # Do this after a legacy title's staging commands, so it cannot replace the
     # selected SDL runtime with the VC package's different version.
-    foreach(_dll SDL2.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)
+    foreach(_dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)
         if(EXISTS "${GENESIS_MINGW_ROOT}/bin/${_dll}")
             add_custom_command(TARGET ${target} POST_BUILD
                 COMMAND "${CMAKE_COMMAND}" -E copy_if_different
@@ -38,10 +27,17 @@ function(genesisrecomp_windows_runtime target)
                 VERBATIM)
         endif()
     endforeach()
+    if(EXISTS "${GENESIS_SDL3_ROOT}/bin/SDL3.dll")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${GENESIS_SDL3_ROOT}/bin/SDL3.dll" "$<TARGET_FILE_DIR:${target}>"
+            VERBATIM)
+    endif()
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND "${CMAKE_COMMAND}"
             "-DGENESIS_RUNTIME_EXE=$<TARGET_FILE:${target}>"
             "-DGENESIS_RUNTIME_BIN=${GENESIS_MINGW_ROOT}/bin"
+            "-DGENESIS_RUNTIME_SEARCH_DIRS=${GENESIS_SDL3_ROOT}/bin"
             "-DGENESIS_RUNTIME_OBJDUMP=${CMAKE_OBJDUMP}"
             -P "${GENESIS_RUNNER_ENGINE_ROOT}/cmake/GenesisStageRuntime.cmake"
         VERBATIM)

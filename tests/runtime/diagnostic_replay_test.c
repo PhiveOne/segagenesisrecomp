@@ -6,7 +6,7 @@
 #include "replay_hash.h"
 #include "game_spec.h"
 #define SDL_MAIN_HANDLED
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

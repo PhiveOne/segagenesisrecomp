@@ -3,10 +3,12 @@
 #include <stdlib.h>
 #include <stdint.h>
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"line %d: %s\n",__LINE__,#c);return 1;}}while(0)
+/* Local change (2026-12-24, RUNNER_MENUS.md section 1): the family's hold bar, its progress row at y 30-35 from
+ * x 12 to WIDTH-12 in the family's accent colour */
 static unsigned gold_in_bar(const uint32_t *p)
 {
     unsigned n=0;
-    for(int x=12;x<228;++x)if(p[27*GENESIS_LOAD_HOLD_WIDTH+x]==0xFFF6C66Bu)++n;
+    for(int x=12;x<GENESIS_LOAD_HOLD_WIDTH-12;++x)if(p[32*GENESIS_LOAD_HOLD_WIDTH+x]==0xFFFFC83Cu)++n;
     return n;
 }
 int main(int argc,char **argv)
@@ -46,15 +48,15 @@ int main(int argc,char **argv)
     CHECK(!h.source);
     genesis_load_hold_begin(&h,0,1,0);genesis_load_hold_begin(&h,1,0,0);
     genesis_load_hold_begin(&h,1,10,0);CHECK(!h.source);
-    genesis_load_hold_draw(&h,0,pixels);
+    genesis_load_hold_draw(&h,0,pixels,75);
     for(unsigned i=0;i<sizeof pixels/sizeof *pixels;++i)CHECK(!pixels[i]);
     genesis_load_hold_begin(&h,GENESIS_LOAD_HOLD_PAD,1,0);
-    genesis_load_hold_draw(&h,0,pixels);CHECK(gold_in_bar(pixels)==0);
-    genesis_load_hold_draw(&h,750,pixels);CHECK(gold_in_bar(pixels)==108);
+    genesis_load_hold_draw(&h,0,pixels,75);CHECK(gold_in_bar(pixels)==0);
+    genesis_load_hold_draw(&h,750,pixels,75);CHECK(gold_in_bar(pixels)==(GENESIS_LOAD_HOLD_WIDTH-24)/2);
     if(argc>1){FILE *f=fopen(argv[1],"wb");CHECK(f);CHECK(fwrite(pixels,1,sizeof pixels,f)==sizeof pixels);CHECK(!fclose(f));}
-    genesis_load_hold_draw(&h,1499,pixels);CHECK(gold_in_bar(pixels)>=215);
+    genesis_load_hold_draw(&h,1499,pixels,75);CHECK(gold_in_bar(pixels)>=GENESIS_LOAD_HOLD_WIDTH-25);
     genesis_load_hold_update(&h,1500,1,1);
-    genesis_load_hold_draw(&h,1500,pixels);
+    genesis_load_hold_draw(&h,1500,pixels,75);
     for(unsigned i=0;i<sizeof pixels/sizeof *pixels;++i)CHECK(!pixels[i]);
     puts("PASS 1500ms threshold, release/gate cancellation, fresh-press rearm, one-shot, clock and progress rendering");
     return 0;

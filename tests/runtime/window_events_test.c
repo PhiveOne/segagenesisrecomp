@@ -42,14 +42,15 @@ int main(void)
     setvbuf(stdout,NULL,_IONBF,0);
     SDL_SetMainReady();
 #ifndef _WIN32
-    SDL_setenv("SDL_VIDEODRIVER","dummy",1);
+    SDL_setenv("SDL_VIDEO_DRIVER","dummy",1);
 #endif
     CHECK(!SDL_Init(SDL_INIT_VIDEO));
     SDL_Window *window=SDL_CreateWindow("Window event test",0,0,64,64,SDL_WINDOW_HIDDEN);
     CHECK(window);
 #ifdef _WIN32
-    CHECK(fiber_convert_thread());SDL_SysWMinfo info;SDL_VERSION(&info.version);
-    CHECK(SDL_GetWindowWMInfo(window,&info));handle=info.info.win.window;
+    /* Local change (SDL3): the HWND from the window's properties (no SDL_syswm) */
+    CHECK(fiber_convert_thread());
+    handle=(HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_WIN32_HWND_POINTER,NULL);CHECK(handle);
     original=(WNDPROC)SetWindowLongPtrW(handle,GWLP_WNDPROC,(LONG_PTR)modal_loop);CHECK(original);
     CHECK(window_pump_init(window));
     const ModalCase cases[]={{WM_APP+1,0},{WM_NCLBUTTONDOWN,HTMINBUTTON},

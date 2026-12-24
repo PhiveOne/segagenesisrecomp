@@ -5,12 +5,12 @@
 
 /* Local change: the performance overlay. A small card in a corner of the
  * window with the frame rate, the frame time, the 1% and 0.1% lows, hitches
- * per minute, the game's speed, the sound buffered and the pacing mode; under
+ * per minute, the game's speed, the sound buffered, the pacing mode and the GPU backend; under
  * them a graph of the last 300 frame times (0-50 ms) and a log-scale histogram
  * of the last 3600 (about a minute), from which the lows and the hitch count
  * are taken. Ported from capcomcps1recomp's runtime/host/perf_overlay.cpp
  * (itself after Super3D's metrics panel, MIT, Copyright (c) 2026 vfjoo888),
- * drawn here with the runner's bitmap font (overlay_draw.h).
+ * drawn here with the family's 5x7 dot font (overlay_font5x7.h; Local change 2026-12-24).
  *
  * Host presentation only: it reads host clocks, never guest state, and adds
  * no I/O to the frame except a rate-limited stderr line on a hitch.
@@ -36,6 +36,9 @@ void perf_overlay_stages(const double ms[PERF_STAGE_COUNT], double audio_ms, uns
 
 /* How frames are paced, for the card ("VRR", "VSYNC 120 HZ", "TIMER"). */
 void perf_overlay_set_pacing(const char *text);
+/* Local change (SDL3, family standard rule 5): the rendering backend actually in use, for the card's GPU row
+ * ("vulkan", "direct3d12", or the 2D renderer's name). */
+void perf_overlay_set_backend(const char *text);
 /* One line of totals on stderr: frames, hitches, 1% and 0.1% lows. */
 void perf_overlay_summary(void);
 /* Forget the previous present (after a menu or pause: that time is not a

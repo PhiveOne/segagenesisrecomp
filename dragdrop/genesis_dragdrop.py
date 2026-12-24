@@ -5,6 +5,9 @@ recompile ROM   Read the cartridge header and 68000 vector table, write a
                 .local/ports/<name>/, statically recompile the ROM's 68000 code
                 to C and build a native Windows executable with the shared runner.
 play PORT_DIR   Launch a built port (used by the port's Play.bat).
+sdl3-port PORT_DIR
+                Local change: move a port written before the SDL3 runner to
+                SDL3 (its CMakeLists.txt's SDL lines; UPDATE_RUNNERS.bat runs it).
 
 Generic projects use the framework's documented minimal bring-up posture (as in
 its Puyo Puyo / Rocket Knight bring-ups): discovery is the recompiler's
@@ -72,16 +75,32 @@ BOOT_RAM = {
 
 
 def mingw_root():
-    """MinGW prefix holding SDL2 (include/, lib/, bin/SDL2.dll) and the GCC
-    runtime DLLs: $GENESIS_MINGW_ROOT, else .local/mingw-sdl2 in this checkout,
-    else the compiler's own prefix (the engine's default)."""
+    """MinGW prefix holding the GCC runtime DLLs (bin/libgcc_s_seh-1.dll ...):
+    $GENESIS_MINGW_ROOT, else .local/mingw-sdl2 in this checkout when it has them,
+    else the compiler's own prefix (the engine's default).
+    Local change (SDL3, 2026-12-24): SDL itself now comes from sdl3_root()."""
     env = os.environ.get("GENESIS_MINGW_ROOT")
     if env:
         return Path(env)
     local = REPO / ".local" / "mingw-sdl2"
-    if (local / "lib" / "libSDL2.dll.a").is_file():
+    if (local / "bin" / "libgcc_s_seh-1.dll").is_file():
         return local
     return None
+
+
+def sdl3_root():
+    """Local change (SDL3, 2026-12-24; C:\\agent\\SDL3_UPGRADE.md): the MinGW SDL3 prefix
+    (include/SDL3, lib/libSDL3.dll.a, lib/cmake/SDL3, bin/SDL3.dll):
+    $GENESIS_SDL3_ROOT, else .local/sdl3 in this checkout."""
+    env = os.environ.get("GENESIS_SDL3_ROOT")
+    if env:
+        return Path(env)
+    local = REPO / ".local" / "sdl3"
+    if (local / "lib" / "cmake" / "SDL3").is_dir():
+        return local
+    return None
+
+
 EXTS = (".bin", ".md", ".gen", ".smd")
 MAX_ROM = 4 * 1024 * 1024             # plain cartridge address space (no SSF2 mapper)
 
@@ -359,15 +378,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${{CMAKE_BINARY_DIR}}/Release")
 
 set(RECOMP_ROOT "{engine}")
 set(RUNNER_ROOT "${{RECOMP_ROOT}}/runner")
-# SDL2 from the MinGW prefix (GENESIS_MINGW_ROOT, passed by genesis_dragdrop.py;
-# default: the compiler's own prefix).
-if(NOT GENESIS_MINGW_ROOT)
-    get_filename_component(_cc_dir "${{CMAKE_C_COMPILER}}" DIRECTORY)
-    get_filename_component(GENESIS_MINGW_ROOT "${{_cc_dir}}/.." REALPATH)
-endif()
-set(SDL2_DIR "${{GENESIS_MINGW_ROOT}}/lib/cmake/SDL2" CACHE PATH "" FORCE)
-find_package(SDL2 REQUIRED CONFIG NO_DEFAULT_PATH PATHS "${{SDL2_DIR}}")
-
+{SDL3_CMAKE}
 include("${{RECOMP_ROOT}}/cmake/GenesisRecompGenerated.cmake")
 genesisrecomp_runner_sources(RUNNER_SOURCES TRACE OFF REVERSE_DEBUG OFF)
 genesisrecomp_add_generated_sources(GENERATED_SOURCES {PREFIX} "${{CMAKE_CURRENT_SOURCE_DIR}}/game" "{rom_name}"
@@ -383,7 +394,7 @@ target_include_directories(GenesisPort PRIVATE
     "${{RUNNER_ROOT}}/external/ymfm/src" "${{RUNNER_ROOT}}/external/superzazu"
     "${{RUNNER_ROOT}}/external/clowncommon" "${{RECOMP_ROOT}}/recompiler/src"
     "${{CMAKE_CURRENT_SOURCE_DIR}}/game")
-target_link_libraries(GenesisPort PRIVATE SDL2::SDL2main SDL2::SDL2 ws2_32 comdlg32)
+{SDL3_LINK}
 if(MSVC)
     target_compile_options(GenesisPort PRIVATE /W3 /WX- /utf-8 /wd4102 /wd4996 /wd4013)
     set_source_files_properties(${{GENERATED_SOURCES}} PROPERTIES COMPILE_FLAGS "/bigobj")
@@ -393,6 +404,60 @@ add_custom_command(TARGET GenesisPort POST_BUILD
             "$<TARGET_FILE_DIR:GenesisPort>/{rom_name}")
 """, encoding="utf-8", newline="\n")
     return seeds
+
+
+# Local change (SDL3, 2026-12-24; C:\agent\SDL3_UPGRADE.md): the port CMake's SDL lines. A port written
+# before the move has the SDL2 lines below; `sdl3-port PORT_DIR` (UPDATE_RUNNERS.bat runs it) swaps them.
+SDL2_CMAKE = """# SDL2 from the MinGW prefix (GENESIS_MINGW_ROOT, passed by genesis_dragdrop.py;
+# default: the compiler's own prefix).
+if(NOT GENESIS_MINGW_ROOT)
+    get_filename_component(_cc_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    get_filename_component(GENESIS_MINGW_ROOT "${_cc_dir}/.." REALPATH)
+endif()
+set(SDL2_DIR "${GENESIS_MINGW_ROOT}/lib/cmake/SDL2" CACHE PATH "" FORCE)
+find_package(SDL2 REQUIRED CONFIG NO_DEFAULT_PATH PATHS "${SDL2_DIR}")
+"""
+SDL2_LINK = "target_link_libraries(GenesisPort PRIVATE SDL2::SDL2main SDL2::SDL2 ws2_32 comdlg32)"
+SDL3_CMAKE = """# The GCC runtime DLLs from the MinGW prefix (GENESIS_MINGW_ROOT, passed by
+# genesis_dragdrop.py; default: the compiler's own prefix).
+if(NOT GENESIS_MINGW_ROOT)
+    get_filename_component(_cc_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    get_filename_component(GENESIS_MINGW_ROOT "${_cc_dir}/.." REALPATH)
+endif()
+# SDL3 from GENESIS_SDL3_ROOT (default: the engine's .local/sdl3); the runner
+# renders Vulkan first, Direct3D 12 next (runner/video/genesis_display.c).
+if(NOT GENESIS_SDL3_ROOT)
+    set(GENESIS_SDL3_ROOT "${RECOMP_ROOT}/.local/sdl3")
+endif()
+set(GENESIS_SDL3_ROOT "${GENESIS_SDL3_ROOT}" CACHE PATH "MinGW SDL3 prefix" FORCE)
+set(SDL3_DIR "${GENESIS_SDL3_ROOT}/lib/cmake/SDL3" CACHE PATH "" FORCE)
+find_package(SDL3 REQUIRED CONFIG NO_DEFAULT_PATH PATHS "${SDL3_DIR}")
+"""
+SDL3_LINK = "target_link_libraries(GenesisPort PRIVATE SDL3::SDL3 ws2_32 comdlg32)   # (SDL3: no SDLmain)"
+
+
+def sdl3_port(port_dir):
+    """Local change (SDL3): move a port written before the SDL3 runner to SDL3. Only the port's own
+    CMakeLists.txt changes (its SDL lines); the build tree reconfigures itself on the next build. The
+    SDL2 version is kept beside it as CMakeLists.sdl2.txt. Returns 0 when done or nothing to do."""
+    port = Path(port_dir).resolve()
+    cml = port / "CMakeLists.txt"
+    if not (port / MARKER).exists() or not cml.is_file():
+        say(f"{port.name}: not a drag-and-drop port; left alone")
+        return 0
+    text = cml.read_text(encoding="utf-8")
+    if "find_package(SDL3" in text:
+        return 0
+    if SDL2_CMAKE not in text or SDL2_LINK not in text:
+        say(f"{port.name}: CMakeLists.txt has no SDL2 lines this tool wrote; drop the ROM again to rebuild it")
+        return 1
+    backup = port / "CMakeLists.sdl2.txt"
+    if not backup.exists():
+        backup.write_text(text, encoding="utf-8", newline="\n")
+    cml.write_text(text.replace(SDL2_CMAKE, SDL3_CMAKE).replace(SDL2_LINK, SDL3_LINK),
+                   encoding="utf-8", newline="\n")
+    say(f"{port.name}: CMakeLists.txt moved to SDL3 (the SDL2 one kept as CMakeLists.sdl2.txt)")
+    return 0
 
 
 # ------------------------------------------------------------------ recompile
@@ -500,6 +565,11 @@ def cmake_build(port, build, log, configure, lle=False):
         root = mingw_root()
         if root:
             cfg.append("-DGENESIS_MINGW_ROOT=" + root.as_posix())
+        sdl3 = sdl3_root()   # Local change: SDL3
+        if not sdl3:
+            raise SystemExit("SDL3 was not found: set GENESIS_SDL3_ROOT to a MinGW SDL3 prefix, "
+                             "or put one in .local/sdl3 (include/SDL3, lib/cmake/SDL3, bin/SDL3.dll).")
+        cfg.append("-DGENESIS_SDL3_ROOT=" + sdl3.as_posix())
         cmds.insert(0, cfg)
     with log.open("a", encoding="utf-8") as out:
         for cmd in cmds:
@@ -552,6 +622,7 @@ def refine(port, exe, seeds, rom_size):
     # The scripted run must see only its script's input: a connected gamepad
     # (stick drift, or someone playing another game) would otherwise steer it.
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIODRIVER="dummy",
+               SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy",   # Local change: SDL3's names too
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="0")
     try:
         r = subprocess.run([str(exe), "rom.bin", "--no-launcher", "--turbo", "--input-script", "refine.input"],
@@ -606,9 +677,13 @@ def main():
     p = sub.add_parser("play")
     p.add_argument("port_dir")
     p.add_argument("extra", nargs=argparse.REMAINDER)
+    m = sub.add_parser("sdl3-port", help="move a port written before the SDL3 runner to SDL3 (Local change)")
+    m.add_argument("port_dir")
     args = parser.parse_args()
     if args.cmd == "recompile":
         recompile(args.rom, refine_pass=not args.no_refine)
+    elif args.cmd == "sdl3-port":
+        sys.exit(sdl3_port(args.port_dir))
     else:
         sys.exit(play(args.port_dir, args.extra))
 

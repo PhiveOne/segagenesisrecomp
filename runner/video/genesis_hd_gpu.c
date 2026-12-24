@@ -15,25 +15,22 @@ unsigned genesis_hd_scale(unsigned configured)
         if(end&&!*end&&n>=1&&n<=64)configured=(unsigned)n;}
     return configured;
 }
+/* Local change (SDL3, 2026-12-24): the HD path is the player's choice of OpenGL (Graphics > Resolution scale above
+ * 1), asked for by name; genesis_display.c runs the family chain (Vulkan, Direct3D 12, default) when it is refused.
+ * SDL_RENDER_DRIVER in the environment still wins, as before. */
 int genesis_hd_prefer_renderer(unsigned scale)
 {
-    return (scale>1||getenv("GENESIS_INTERNAL_SCALE")) && !getenv("SDL_RENDER_DRIVER") &&
-        SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,"opengl",SDL_HINT_DEFAULT);
+    return (scale>1||getenv("GENESIS_INTERNAL_SCALE")) && !getenv("SDL_RENDER_DRIVER");
 }
 SDL_Renderer *genesis_hd_create_renderer(SDL_Window *window,unsigned flags,unsigned scale)
 {
-    const char *prior=SDL_GetHint(SDL_HINT_RENDER_DRIVER);char *saved=NULL;
-    if(prior){size_t n=strlen(prior)+1;saved=(char*)malloc(n);if(saved)memcpy(saved,prior,n);}
-    /* Allocation failure leaves caller policy alone instead of losing it. */
-    int preferred=(!prior||saved)&&genesis_hd_prefer_renderer(scale);
-    SDL_Renderer *renderer=SDL_CreateRenderer(window,-1,flags);
-    if(preferred){if(saved)SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,saved,SDL_HINT_DEFAULT);else SDL_ResetHint(SDL_HINT_RENDER_DRIVER);
-        if(!renderer)renderer=SDL_CreateRenderer(window,-1,flags);}
-    free(saved);return renderer;
+    (void)flags;
+    if(!genesis_hd_prefer_renderer(scale))return NULL;
+    return SDL_CreateRenderer(window,"opengl");
 }
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-#include <SDL2/SDL_opengl.h>
+#include <SDL3/SDL_opengl.h> /* Local change: SDL3 */
 #include "../png_write.h"
 #define HD_TEX_WIDTH 1024u
 #define HD_QUERY_SLOTS 8u
@@ -219,9 +216,10 @@ static void collect_query(GenesisHdGpu *s,unsigned slot)
 }
 GenesisHdGpu *genesis_hd_gpu_create(SDL_Renderer *renderer,SDL_Texture *activation)
 {
-    SDL_RendererInfo info={0};if(!renderer||!activation||SDL_GetRendererInfo(renderer,&info)||!info.name||strcmp(info.name,"opengl")||!(info.flags&SDL_RENDERER_TARGETTEXTURE))return NULL;
-    if(SDL_GL_BindTexture(activation,NULL,NULL))return NULL;
-    SDL_GL_UnbindTexture(activation);
+    /* Local change (SDL3): no SDL_GL_BindTexture; the renderer's GL context is current once its queue is flushed */
+    const char *rname=renderer?SDL_GetRendererName(renderer):NULL;
+    if(!renderer||!activation||!rname||strcmp(rname,"opengl"))return NULL;
+    if(!SDL_FlushRenderer(renderer)||!SDL_GL_GetCurrentContext())return NULL;
     GenesisHdGpu *s=(GenesisHdGpu*)calloc(1,sizeof *s);if(!s)return NULL;s->renderer=renderer;
     if(!load_gl(&s->gl)){free(s);return NULL;}s->context=SDL_GL_GetCurrentContext();
     const char *version=(const char*)s->gl.GetString(GL_VERSION);int major=0,minor=0;if(!version||sscanf(version,"%d.%d",&major,&minor)!=2||major<3){free(s);return NULL;}
@@ -315,8 +313,8 @@ static int ensure_target(GenesisHdGpu *s,const GVDPRasterFrame *f,unsigned scale
         if(w==1&&h==1)return 0;
         w=(w+1)/2;h=(h+1)/2;}
     SDL_SetTextureBlendMode(next,SDL_BLENDMODE_NONE);
-#if SDL_VERSION_ATLEAST(2,0,12)
-    SDL_SetTextureScaleMode(next,SDL_ScaleModeNearest);
+#if 1 /* Local change: SDL3 */
+    SDL_SetTextureScaleMode(next,SDL_SCALEMODE_NEAREST);
 #endif
     if(s->output)SDL_DestroyTexture(s->output);
     s->last_valid=0;
@@ -359,7 +357,7 @@ SDL_Texture *genesis_hd_gpu_render(GenesisHdGpu *s,const GVDPRasterFrame *f,unsi
     if(s->last_valid&&s->last_serial==f->serial&&s->last_graded==graded&&
        (!graded||!memcmp(&s->last_lut,lut,sizeof *lut)))return s->output;
     SDL_Texture *old=SDL_GetRenderTarget(s->renderer);if(SDL_SetRenderTarget(s->renderer,s->output))return NULL;
-    if(SDL_RenderFlush(s->renderer)){SDL_SetRenderTarget(s->renderer,old);return NULL;}
+    if(!SDL_FlushRenderer(s->renderer)){SDL_SetRenderTarget(s->renderer,old);return NULL;}
     unsigned slot=s->query_cursor++%HD_QUERY_SLOTS;int timed=0;
     if(s->timers){collect_query(s,slot);timed=!s->pending[slot];}
     HdState state;state_begin(&s->gl,&state);

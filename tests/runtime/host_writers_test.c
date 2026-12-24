@@ -2,7 +2,7 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>

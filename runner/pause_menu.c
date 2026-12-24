@@ -41,13 +41,14 @@ typedef struct MenuRow {
 } MenuRow;
 
 enum { PG_MAIN, PG_DISPLAY, PG_GRAPHICS, PG_AUDIO, PG_STATES, PG_CHEATS, PG_CONTROLS, PG_BUTTONS, PG_RAPID,
-       PG_HOTKEYS, PG_COUNT };
+       PG_HOTKEYS, PG_SHADER, PG_COUNT };
 
 static const char *const s_fullscreen[] = {"WINDOW", "BORDERLESS", "EXCLUSIVE"};
 static const char *const s_view[]       = {"NATIVE", "16:9 FIXED", "ADAPTIVE"};
 static const char *const s_res[]        = {"NATIVE", "2X", "4X", "8X", "16X", "32X", "64X"};
 static const char *const s_pacing[]     = {"VRR", "VSYNC", "TIMER"};   /* Local change */
 static const char *const s_corner[]     = {"TOP LEFT", "TOP RIGHT", "BOTTOM LEFT", "BOTTOM RIGHT"};
+static const char *const s_shader[]     = {"OFF", "SHARP", "CRT", "SMOOTH", "LCD", "MONO", "CRT MASK"};   /* Local change */
 static const char *const s_player[]     = {"PLAYER 1", "PLAYER 2"};
 static const char *const s_device[]     = {"NOTHING", "KEYBOARD", "CONTROLLER", "BOTH"};
 static const char *const s_padtype[]    = {"3-BUTTON", "6-BUTTON"};
@@ -67,7 +68,7 @@ static const MenuRow s_page_main[] = {
         "SHIFT+F1..F9 SAVES; F1..F9 LOADS.", 1, 9, 1},
     {K_DIVIDER},
     {K_PAGE, PG_DISPLAY, "DISPLAY", "THE WINDOW, THE PICTURE'S SHAPE AND THE MENUS."},
-    {K_PAGE, PG_GRAPHICS, "GRAPHICS", "SCALING, FILTERING, FRAME PACING AND THE PERFORMANCE OVERLAY."},
+    {K_PAGE, PG_GRAPHICS, "GRAPHICS", "SCALING, FILTERING, FRAME PACING, THE PERFORMANCE OVERLAY AND THE SHADER."},
     {K_PAGE, PG_AUDIO, "AUDIO", "SOUND ON OR OFF, AND HOW LOUD."},
     {K_PAGE, PG_STATES, "STATES", "THE SAVE STATE BROWSER AND REWIND."},
     {K_PAGE, PG_CHEATS, "CHEATS", "THE GAME'S CHEATS, FROM ITS CHEAT FILE."},
@@ -102,6 +103,21 @@ static const MenuRow s_page_graphics[] = {
         "THE DISPLAY (60/120/240 HZ). TIMER: THE GAME'S RATE, VSYNC OFF.", 0, 2, 1, s_pacing},
     {K_BOOL, PM_PERF_OVERLAY, "PERFORMANCE OVERLAY", "FRAME TIMES AND SPEED IN A CORNER (F10).", 0, 1, 1},
     {K_CHOICE, PM_PERF_POSITION, "OVERLAY CORNER", "WHERE THE PERFORMANCE OVERLAY GOES.", 0, 3, 1, s_corner},
+    /* Local change (SDL3, 2026-12-24): Graphics > Shader and its page, as pcenginerecomp's pause menu has them */
+    {K_CHOICE, PM_SHADER, "SHADER", "A LOOK FOR THE PICTURE.", 0, 6, 1, s_shader},
+    {K_PAGE, PG_SHADER, "SHADER SETTINGS", "THE SHADER'S STRENGTHS AND THE PICTURE'S SOFTNESS."},
+    {K_BACK},
+    END
+};
+static const MenuRow s_page_shader[] = {   /* Local change (SDL3) */
+    {K_INT, PM_SHADER_SCANLINE, "SCANLINES", "HOW DARK THE LINES BETWEEN THE PICTURE'S LINES ARE.", 0, 100, 2, NULL, "%"},
+    {K_INT, PM_SHADER_MASK, "MASK", "THE STRENGTH OF THE CRT'S PHOSPHOR MASK.", 0, 100, 2, NULL, "%"},
+    {K_INT, PM_SHADER_GRID, "GRID", "THE STRENGTH OF THE LCD'S GRID.", 0, 100, 2, NULL, "%"},
+    {K_INT, PM_SHADER_VIGNETTE, "VIGNETTE", "HOW MUCH THE CORNERS DARKEN.", 0, 100, 2, NULL, "%"},
+    {K_INT, PM_SHADER_BRIGHTNESS, "BRIGHTNESS", "THE PICTURE'S BRIGHTNESS.", 50, 200, 5, NULL, "%"},
+    {K_INT, PM_SHADER_SATURATION, "SATURATION", "THE PICTURE'S COLOUR.", 0, 200, 5, NULL, "%"},
+    {K_INT, PM_SOFTNESS, "SOFTNESS", "A SLIGHT BLUR OF THE PICTURE.", 0, 100, 5, NULL, "%"},
+    {K_INT, PM_PERSISTENCE, "PERSISTENCE", "HOW LONG THE LAST FRAMES GLOW ON.", 0, 100, 5, NULL, "%"},
     {K_BACK},
     END
 };
@@ -192,6 +208,7 @@ static const Page s_pages[PG_COUNT] = {
     [PG_BUTTONS]  = {"BUTTONS", s_page_buttons, PG_CONTROLS},
     [PG_RAPID]    = {"RAPID FIRE", s_page_rapid, PG_CONTROLS},
     [PG_HOTKEYS]  = {"HOTKEYS", s_page_hotkeys, PG_CONTROLS},
+    [PG_SHADER]   = {"SHADER SETTINGS", s_page_shader, PG_GRAPHICS},   /* Local change (SDL3) */
 };
 
 #define MAX_ROWS 300

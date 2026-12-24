@@ -1,7 +1,7 @@
 /* Exercise the production save envelope and writer with deterministic storage
  * stalls/failures. The tiny adapter makes guest mutation observable. */
 #define SDL_MAIN_HANDLED
-#include <SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,6 +86,8 @@ static int release_commit(void *unused) {
 #else
 #define rename(from,to) (test_commit(from,to)?0:-1)
 #endif
+/* Local change: host_state.h shows its notices with main.c's runner_notice (the picture's toast) */
+static void runner_notice(const char *message) { (void)message; }
 #include "../../runner/host_state.h"
 #undef SDL_CreateThread
 #ifdef _WIN32

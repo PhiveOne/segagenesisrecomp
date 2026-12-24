@@ -6,7 +6,7 @@
 /* Host input policy: wall-clock time, independent of guest speed or refresh. */
 enum { GENESIS_LOAD_HOLD_MS = 1500, GENESIS_LOAD_HOLD_PAD = 1,
        GENESIS_LOAD_HOLD_KEYBOARD = 2,
-       GENESIS_LOAD_HOLD_WIDTH = 240, GENESIS_LOAD_HOLD_HEIGHT = 40 };
+       GENESIS_LOAD_HOLD_WIDTH = 344, GENESIS_LOAD_HOLD_HEIGHT = 44 };   /* Local change: the family's RH_HOLD_W/H */
 typedef struct GenesisLoadHold {
     uint64_t started_ms;
     int source, slot, fired;
@@ -27,7 +27,9 @@ int genesis_load_hold_update(GenesisLoadHold *hold, uint64_t now_ms,
                              int held, int allowed);
 int genesis_load_hold_visible(const GenesisLoadHold *hold);
 unsigned genesis_load_hold_elapsed(const GenesisLoadHold *hold, uint64_t now_ms);
-/* Transparent ARGB8888 notice; caller supplies WIDTH*HEIGHT pixels. */
+/* ARGB8888 notice; caller supplies WIDTH*HEIGHT pixels. Local change (2026-12-24, RUNNER_MENUS.md section 1): a
+ * toast, "HOLD TO LOAD SLOT N" in the menu's letters on the menu's navy at `opacity` (Display > Menu opacity) with
+ * the family's bar; the runner draws it at 0.8 x the panel's scale. */
 void genesis_load_hold_draw(const GenesisLoadHold *hold, uint64_t now_ms,
-                            uint32_t *pixels);
+                            uint32_t *pixels, int opacity);
 #endif

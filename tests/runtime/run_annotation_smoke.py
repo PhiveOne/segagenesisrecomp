@@ -20,7 +20,7 @@ def main():
     target.mkdir(parents=True, exist_ok=False)
     exe = target / args.exe.name
     shutil.copy2(args.exe, exe)
-    shutil.copy2(args.exe.parent / "SDL2.dll", target / "SDL2.dll")
+    shutil.copy2(args.exe.parent / "SDL3.dll", target / "SDL3.dll")
     (target / "smoke.input").write_text(
         "WAIT 600\nSCREENSHOT title.png\nWAIT 1200\nSCREENSHOT attract.png\n"
         "DUMP_RAM attract.ram.bin\nWAIT 1600\nSCREENSHOT gameplay.png\nDUMP_RAM gameplay.ram.bin\n", encoding="utf-8")

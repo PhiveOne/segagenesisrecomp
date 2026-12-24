@@ -1679,3 +1679,93 @@ has already brought up the Z80, YM2612 and PSG before the game can execute RESET
 Only build-checked here (the hook compiles; the port is rebuilt on the PC by UPDATE_RUNNERS.bat). Whether Fantasia
 then boots and plays is the owner's check.
 
+
+## The runner on SDL3: Vulkan / Direct3D 12, the display shader, toasts at 80%, Ctrl+arrow overlay hotkey (2026-12-24)
+
+Local change (owner: "Upgrade [C:\agent\segagenesisrecomp-fork] using C:\agent\SDL3_UPGRADE.md and
+C:\agent\RUNNER_MENUS.md"). The runner moved from SDL2 to SDL3 and to the recomp family's rendering standard. Owner
+playtest pending (see `KNOWN_ISSUES.md`, "SDL3 runner").
+
+- **SDL3 through one header.** `runner/sdl_compat3.h` (new) includes `<SDL3/SDL.h>` and keeps the SDL2 names the
+  upstream runner uses with their SDL2 meanings: 0 on success (SDL3 returns bool), SDL_Init one subsystem at a time,
+  gamepads by device index over SDL3's instance ids, SDL2's display mode struct, fullscreen as SDL2 had it
+  (borderless, or exclusive in the display's own mode: `SDLC_WINDOW_FULLSCREEN_EXCLUSIVE`), logical size and integer
+  scale as logical presentation, renderer info, texture scale mode from the old scale-quality hint, RWops, the base
+  path (a copy, so the existing `SDL_free` stays right), the keyboard state, and mouse coordinates in the renderer's
+  logical units whenever a logical size is set, as SDL2 gave them (`SDL_ConvertEventToRenderCoordinates`; main.c
+  names its renderer in `sdlc_event_renderer`). The files that included `<SDL2/SDL.h>` include it instead
+  (android_host.c, audio.c, main.c, host_window_events.h, engine_worker.c, netplay/genesis_netplay_rb.c,
+  video/genesis_hd_gpu.c/h, rb_probe.c, preloaded_mods.cpp, host_wait.c, gamepad.c, input_map.c); event fields,
+  keycodes and atomics take SDL3's names.
+- **By hand:** window events are one event type each in SDL3 (`main.c` load hold and launcher pointer code);
+  `audio.c` opens an SDL3 device stream whose callback fills the stream from the DRC bridge (`genesis_audio_fill`,
+  the old callback body), with the stream's lock where the device lock was, pause/resume on the stream's device and
+  the queued bytes from the stream; `gamepad.c` takes the ADDED event's instance id; `host_window_events.h` gets the
+  HWND from the window's properties (no SDL_syswm); `genesis_hd_gpu.c` checks the OpenGL renderer by name and flushes
+  it instead of `SDL_GL_BindTexture`; the Android JNI calls take SDL3's names. The SDL2 USE_BUTTON_LABELS hint is
+  gone (SDL3 reports buttons by place).
+- **Renderer (SDL3_UPGRADE.md rules 1-4).** `runner/video/genesis_display.c/h` (new): an SDL_GPU device and
+  `SDL_CreateGPURenderer`, Vulkan first, Direct3D 12 next; without either the 2D renderer chain (Vulkan, Direct3D 12)
+  and SDL's default last, each step logged (`[VIDEO] no vulkan GPU device (...)`), never failing to start over a
+  missing API. Unlike the family's runners the renderer stays when the shader is switched (the game texture, the
+  panels and the HD path are all made on it). A Graphics > Resolution scale above Native is the player's choice of
+  OpenGL (the internal-resolution path, `genesis_hd_create_renderer`), with the chain as its fallback. An
+  `SDL_RENDER_DRIVER` in the environment (the headless refine run's `software`) is honoured. The old Windows
+  `direct3d11` hint is gone.
+- **GPU row (rule 5).** `perf_overlay.c/h`: `perf_overlay_set_backend()`, a GPU row after SYNC naming the backend
+  in use (`VULKAN`, `DIRECT3D12`, or the 2D renderer's name).
+- **Display shader (rule 6).** pcenginerecomp's `display.hlsl` (MIT, `licenses/pcenginerecomp-MIT.md`) in
+  `runner/video/shaders/`, compiled into `runner/video/genesis_display_shader.h` (the family's bytes;
+  `tools/build_display_shader.py`, the family's script with this tree's paths), set as an SDL_GPU render state
+  around the game picture (`draw_game_picture` in main.c: play, the high-refresh path, the VSYNC-lock repeats, the
+  ESC menu and the F7/F8 panels' backdrop). Graphics > SHADER (Off, Sharp, CRT, Smooth, LCD, Mono, CRT mask) and a
+  SHADER SETTINGS page (Scanlines, Mask, Grid, Vignette, Brightness, Saturation, Softness, Persistence) in
+  `pause_menu.c/h`; settings.ini `[video]` `shader`, `shader_scanline`, `shader_mask`, `shader_grid`,
+  `shader_vignette`, `shader_brightness`, `shader_saturation`, `softness`, `persistence` (pcenginerecomp's defaults;
+  `app_config.c/h`). With a shader on, the game texture filters linearly (the shader rebuilds sharp or smooth pixels).
+  Softness and Persistence act on a copy of the frame before upload; hashes, captures, states and rewind read the
+  machine's frame. A shader chosen without Vulkan or Direct3D 12 (or with a resolution scale above Native) shows a
+  toast and draws the plain picture.
+- **Toasts and the hold bar (RUNNER_MENUS.md section 1).** `overlay_draw.c/h`: the toast is the menu's 8x8
+  capitals at the rows' size on the menu's navy (`GEN_OVL_TOAST_BACK 0xFF101A31`) at Display > Menu opacity, no
+  border; `load_hold.c/h`: the hold bar is the family's 344x44 box, "HOLD TO LOAD SLOT N" and the family's bar
+  colours, on the same navy at the same opacity. `main.c` draws both at 0.8 x the menu panel's scale (the panel
+  fitted to the game picture), pixel-multiplied by the whole part first, then linearly; the hold bar above the bottom
+  of the picture, the toast in the window's bottom-left corner and above the hold bar while it shows; a toast is
+  redrawn when Menu opacity changes. F10 now shows a toast ("Performance overlay on/off").
+- **Ctrl + arrow (RUNNER_MENUS.md section 10).** During play Ctrl+Left/Right/Up/Down moves the performance overlay
+  toward that side, keeping its other edge, saves `perf_overlay_position` and shows "Performance overlay: <corner>";
+  `input_map.c/h`: while Ctrl is down the held arrows are kept from the players' masks; the hotkey is off when a
+  player has bound Ctrl to a game control (`input_map_ctrl_bound`). Not in the menu, browser, rewind or launcher UI.
+- **Build.** `.local/sdl3`: the family's MinGW SDL3 prefix (SDL3.dll, import library, CMake package, headers;
+  `licenses/SDL3.md`). `dragdrop/genesis_dragdrop.py`: the port CMake finds SDL3 in `GENESIS_SDL3_ROOT` (default
+  `.local/sdl3`) and links `SDL3::SDL3` (no SDLmain); `sdl3_root()`; `mingw_root()` now only supplies the GCC runtime
+  DLLs; `sdl3-port PORT_DIR` moves a port written before the move (its CMakeLists.txt's SDL lines; the old file kept
+  as `CMakeLists.sdl2.txt`), and `UPDATE_RUNNERS.bat` runs it for each port before building. `cmake/GenesisRecompRunner.cmake`:
+  `video/genesis_display.c`. `cmake/GenesisRecompWindows.cmake`: SDL3.dll from `GENESIS_SDL3_ROOT`, the runtime DLL
+  staging searches it. `cmake/GenesisTitle.cmake`: SDL3 (MinGW prefix, Homebrew sdl3, or the system's).
+  `tests/`: SDL3 targets, the harnesses through `sdl_compat3.h` (audio tests on the stream, the window test's HWND
+  from properties, `host_state_test` given a `runner_notice` stub). `tools/package_title.py`: the SDL3 licence
+  (`tools/release/licenses/SDL3.txt`). Clean-Ports.ps1 (docs and .local): keeps rom.bin, SDL3.dll and the MinGW
+  runtime DLLs, and skips a missing one silently.
+- **Checked here (Linux, Aero Blasters Japan):** the SDL3 build's framebuffer hashes at frames 300/600/900/1200 equal
+  the SDL2 build's (`0x1CB8A8AD9E69FE9A`, `0x028B5B04B5565FFF`, `0xD9EE297FF4A52325`, `0x6F9D11E8BED20F38`) on
+  Vulkan; frames 300/600 match too on the software path and with resolution scale 2 (OpenGL, HD_GPU active). In a window: the CRT shader's
+  scanlines, the Graphics page with SHADER and SHADER SETTINGS, the settings page, a mouse hover choosing a row, the
+  toast and the hold bar at 80% on the navy, Ctrl+Down moving the card and the GPU row reading VULKAN. Sound through
+  the disk driver: the same length and level as the SDL2 build. The Windows runner compiles and links with MinGW
+  against SDL3 (imports SDL3.dll, the GCC runtime DLLs, no SDL2). Not run on Windows: UPDATE_RUNNERS.bat, then play.
+
+## The performance overlay in the family's 5x7 font (2026-12-24)
+
+Local change (owner: "Use the family's 5x7 font for the performance overlay"). The F10 card drew its text in the
+runner's 8x8 capitals; it now draws it as the recomp family's card does (C:\agent\RUNNER_MENUS.md section 10):
+the classic 5x7 dot font, a 6-dot cell and a 10-dot line, the dot `max(1, round(2k))` with
+`k = clamp(window height / 1080, 0.5, 3)` (capitals 14 px at 1080 lines), the family's mixed-case names and units
+(FPS, Frame ms, 1% low, 0.1% low, Hitches /min, Speed %, Sound ms, Dry times, Sync, GPU), the unit `5k` after the
+value, two dots of room above the first line and the graph placed and sized as theirs. `runner/overlay_font5x7.h`
+(new) holds the glyph table (ASCII 32-126, as recomp-common's `text.h`); `runner/perf_overlay.c` draws it with its
+own C (dots written opaque, as the family's Canvas does). Colours, metrics, graph and histogram are unchanged.
+Checked here (Linux, Aero Blasters, 1280x896 window): the card reads as the family's, GPU row `vulkan`; the Windows
+build links. Owner playtest pending.
+

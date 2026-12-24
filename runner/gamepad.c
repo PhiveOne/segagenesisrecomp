@@ -17,7 +17,7 @@
 #include "input_map.h"
 #include <recomp_input.h>
 
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 #include <stdio.h>
 #include <string.h>
 
@@ -288,25 +288,26 @@ void gamepad_handle_event(const SDL_Event *ev)
     if (gamepad_cancels_quickload(ev)) s_pending_load = 0;
     switch (ev->type) {
         case SDL_CONTROLLERDEVICEADDED:
-            /* cdevice.which is a joystick index here (not an instance id). */
+            /* Local change (SDL3): which is an instance id on ADDED too; the
+             * compat layer's index for it (sdl_compat3.h). */
             if (s_use_assignments) open_assigned_pads();
-            else open_pad_index(ev->cdevice.which);
+            else { int idx = sdlc_index_of((SDL_JoystickID)ev->gdevice.which); if (idx >= 0) open_pad_index(idx); }
             break;
         case SDL_CONTROLLERDEVICEREMOVED:
             /* cdevice.which is an instance id on REMOVED. */
-            close_pad_by_jid((SDL_JoystickID)ev->cdevice.which);
+            close_pad_by_jid((SDL_JoystickID)ev->gdevice.which);
             break;
         case SDL_CONTROLLERBUTTONDOWN:
             /* Quicksave / quickload taps from player 1's shoulders — only when
              * P1 is a 3-button pad (6-button uses LB/RB for Y/Z). */
-            if (s_pad[0] && ev->cbutton.which == s_pad_jid[0]) {
+            if (s_pad[0] && ev->gbutton.which == s_pad_jid[0]) {
                 const InputShortcuts *s=&g_input_map.shortcuts;
-                if (ev->cbutton.button == shortcut_button(s->save_button,SDL_CONTROLLER_BUTTON_LEFTSHOULDER))
+                if (ev->gbutton.button == shortcut_button(s->save_button,SDL_CONTROLLER_BUTTON_LEFTSHOULDER))
                     s_pending_save = 1;
-                else if (ev->cbutton.button == shortcut_button(s->load_button,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) &&
+                else if (ev->gbutton.button == shortcut_button(s->load_button,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) &&
                          (s->load_button!=INPUT_SHORTCUT_ORIGINAL || !SDL_GameControllerGetButton(s_pad[0], SDL_CONTROLLER_BUTTON_BACK)))
                     s_pending_load = 1;
-                else if(ev->cbutton.button==shortcut_button(s->rewind_button,-1))s_pending_rewind=1;
+                else if(ev->gbutton.button==shortcut_button(s->rewind_button,-1))s_pending_rewind=1;
             }
             break;
         default:
@@ -454,12 +455,12 @@ int gamepad_cancels_quickload(const SDL_Event *ev)
 {
     if (!ev || !s_pad[0]) return 0;
     if (ev->type == SDL_CONTROLLERDEVICEREMOVED)
-        return ev->cdevice.which == s_pad_jid[0];
+        return ev->gdevice.which == s_pad_jid[0];
     if (ev->type != SDL_CONTROLLERBUTTONDOWN && ev->type != SDL_CONTROLLERBUTTONUP)
         return 0;
-    return ev->cbutton.which == s_pad_jid[0] &&
+    return ev->gbutton.which == s_pad_jid[0] &&
         ((ev->type == SDL_CONTROLLERBUTTONUP &&
-          ev->cbutton.button == shortcut_button(g_input_map.shortcuts.load_button,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) ||
+          ev->gbutton.button == shortcut_button(g_input_map.shortcuts.load_button,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) ||
          (ev->type == SDL_CONTROLLERBUTTONDOWN &&
-          g_input_map.shortcuts.load_button==INPUT_SHORTCUT_ORIGINAL && ev->cbutton.button == SDL_CONTROLLER_BUTTON_BACK));
+          g_input_map.shortcuts.load_button==INPUT_SHORTCUT_ORIGINAL && ev->gbutton.button == SDL_CONTROLLER_BUTTON_BACK));
 }

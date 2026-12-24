@@ -9,7 +9,7 @@ from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
 for name in ('exe','rom','out'):p.add_argument('--'+name,type=Path,required=True)
 a=p.parse_args();out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
-exe=out/a.exe.name;shutil.copy2(a.exe,exe);shutil.copy2(a.exe.parent/'SDL2.dll',out/'SDL2.dll')
+exe=out/a.exe.name;shutil.copy2(a.exe,exe);shutil.copy2(a.exe.parent/'SDL3.dll',out/'SDL3.dll')
 env=dict(os.environ,SDL_VIDEODRIVER='dummy',SDL_AUDIODRIVER='dummy',SDL_RENDER_DRIVER='software',GENESIS_RUN_DONE='1')
 def run(name,script):
     (out/(name+'.input')).write_text(script+'\n')

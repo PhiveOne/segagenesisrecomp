@@ -53,7 +53,7 @@ Dropping the same ROM again **replaces** its port folder.
   game\refine.discovery.toml  <- executed entry points found by the refine run
   game\rom.bin                <- private copy of the ROM (a build input)
   CMakeLists.txt              <- generated consumer project
-  b\Release\GenesisPort.exe   <- the native game (+ SDL2.dll, rom.bin)
+  b\Release\GenesisPort.exe   <- the native game (+ SDL3.dll, rom.bin)
   b\Release\console.log       <- the game's console output from the last Play.bat run
   b\Release\last_error.log    <- crash reports, if any (appended)
   b\generated\game\           <- the recompiled C
@@ -586,11 +586,16 @@ support `WAIT`, `PRESS`, `HOLD`, `SCREENSHOT` and `EXIT`; see
 - MinGW-w64 GCC/G++ and Ninja on `PATH`, the engine's supported Windows
   toolchain (for example the WinLibs UCRT build:
   `winget install BrechtSanders.WinLibs.POSIX.UCRT`).
-- SDL2 2.28.5 for MinGW (`SDL2-devel-2.28.5-mingw.tar.gz` from
-  libsdl-org/SDL's GitHub releases). The script looks for its
-  `x86_64-w64-mingw32` folder in `$GENESIS_MINGW_ROOT`, then in
-  `.local\mingw-sdl2`, then in the compiler's own prefix. Put
-  `libgcc_s_seh-1.dll`, `libstdc++-6.dll` and `libwinpthread-1.dll` from the
-  compiler's `bin` in that folder's `bin` too, so they are copied beside each
-  port.
+- SDL3 for MinGW (Local change, 2026-12-24: the runner is SDL3, rendering
+  Vulkan first, Direct3D 12 next). The script looks for an SDL3 prefix
+  (`include\SDL3`, `lib\cmake\SDL3`, `bin\SDL3.dll`) in `$GENESIS_SDL3_ROOT`,
+  then in `.local\sdl3` (this checkout carries one). `SDL3.dll` is copied
+  beside each port.
+- The GCC runtime DLLs (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`,
+  `libwinpthread-1.dll`) come from `$GENESIS_MINGW_ROOT`, then from
+  `.local\mingw-sdl2\bin` when it has them, then from the compiler's own
+  prefix, and are copied beside each port.
+- Ports built before the move to SDL3: UPDATE_RUNNERS.bat moves each port's
+  `CMakeLists.txt` to SDL3 before rebuilding it (`genesis_dragdrop.py
+  sdl3-port <port folder>`; the SDL2 file is kept as `CMakeLists.sdl2.txt`).
 - The engine's submodules: `git submodule update --init --recursive`.

@@ -27,6 +27,10 @@ echo %JOBS%|findstr /r "^[1-9][0-9]*$" >nul || set "JOBS=%NUMBER_OF_PROCESSORS%"
 if %JOBS% GTR 16 set "JOBS=16"
 
 where cmake >nul 2>nul || (echo CMake was not found on PATH.& exit /b 1)
+rem Local change (SDL3, 2026-12-24): ports written before the SDL3 runner get their
+rem CMakeLists.txt's SDL lines moved to SDL3 first (genesis_dragdrop.py sdl3-port).
+set "PY="
+where python >nul 2>nul && set "PY=python"
 where ninja >nul 2>nul || (echo Ninja was not found on PATH.& exit /b 1)
 if not exist "%PORTS%\" (echo No ports folder at %PORTS%.& exit /b 1)
 
@@ -45,6 +49,11 @@ for /d %%D in ("%PORTS%\*") do (
         echo [!BUILT!] %%~nxD
         >>"%%~fD\build.log" echo.
         >>"%%~fD\build.log" echo == UPDATE_RUNNERS.bat incremental runner rebuild %DATE% %TIME%
+        if defined PY (
+            "!PY!" "%HERE%dragdrop\genesis_dragdrop.py" sdl3-port "%%~fD" >>"%%~fD\build.log" 2>&1
+        ) else (
+            findstr /c:"find_package(SDL2" "%%~fD\CMakeLists.txt" >nul 2>nul && echo     Python not found: this port is still SDL2 and will not build
+        )
         cmake --build "%%~fD\b" --config Release --parallel %JOBS% >>"%%~fD\build.log" 2>&1
         if errorlevel 1 (
             set /a FAILURES+=1

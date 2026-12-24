@@ -99,6 +99,8 @@ int input_shortcut_button_code(const char *id); /* -3 for invalid input */
 
 /* Keyboard contribution for a player: a GPAD_* bit mask of currently-held bound
  * keys (reads SDL_GetKeyboardState). Does NOT apply device gating. */
+/* Local change: 1 when a player has bound Ctrl to a game control (the Ctrl+arrow overlay hotkey is then off) */
+int input_map_ctrl_bound(void);
 uint16_t input_map_key_mask(int player);
 
 /* Full, device-gated pressed mask for a player in GPAD_* bit layout, combining

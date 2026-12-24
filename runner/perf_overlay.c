@@ -7,7 +7,9 @@
  * little under, red well under), the last 300 frame times from 0 to 50 ms with
  * lines at 16.7 and 33.3 ms, and a histogram of the last minute, on a
  * translucent rounded card in Super3D's dark "Cobalt" colours. Drawn in
- * software with the runner's 8x8 bitmap font, so it needs no ImGui. */
+ * software, so it needs no ImGui. Local change (2026-12-24, owner: "Use the family's 5x7 font for the performance
+ * overlay"): the family's 5x7 dot font (overlay_font5x7.h), its mixed-case row names and its sizes
+ * (C:\agent\RUNNER_MENUS.md section 10), in place of the runner's 8x8 capitals. */
 #include "perf_overlay.h"
 
 #include <math.h>
@@ -15,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "overlay_draw.h"
+#include "overlay_font5x7.h"
 
 #define HISTORY 300
 #define LONG_N  3600
@@ -36,6 +38,7 @@ static double   s_stages[PERF_STAGE_COUNT];
 static double   s_audio_ms;
 static unsigned s_dry, s_dry_seen;
 static char     s_pacing[32];
+static char     s_backend[32];   /* Local change (SDL3): the GPU row */
 static uint64_t s_presents, s_hitches_total, s_log_window_ns, s_suppressed;
 static int      s_logged_in_window;
 static const char *const k_stage_names[PERF_STAGE_COUNT] =
@@ -109,6 +112,12 @@ void perf_overlay_stages(const double ms[PERF_STAGE_COUNT], double audio_ms, uns
     memcpy(s_stages, ms, sizeof s_stages);
     s_audio_ms = audio_ms;
     s_dry = dry;
+}
+
+/* Local change (SDL3): the rendering backend actually in use, for the GPU row */
+void perf_overlay_set_backend(const char *text)
+{
+    snprintf(s_backend, sizeof s_backend, "%s", text ? text : "");
 }
 
 void perf_overlay_set_pacing(const char *text)
@@ -196,6 +205,31 @@ static void line(int width, int height, float x0, float y0, float x1, float y1, 
     }
 }
 
+/* Local change: the family's 5x7 font. A dot is a dot x dot square, written opaque (the colour over what is under
+ * it, alpha 255, as the family's Canvas::Fill); a character is a 6-dot cell. */
+static void fill_dot(int width, int height, float x, float y, float dot, Rgba c)
+{
+    int x0 = (int)x, y0 = (int)y, x1 = (int)(x + dot), y1 = (int)(y + dot);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > width) x1 = width;
+    if (y1 > height) y1 = height;
+    for (int py = y0; py < y1; py++)
+        for (int px = x0; px < x1; px++) s_pixels[(size_t)py * (size_t)width + (size_t)px] = argb(with_alpha(c, 255));
+}
+static float text_width(const char *s, float dot) { return (float)strlen(s) * GEN_FONT5X7_CELL * dot; }
+static void draw_chars(int width, int height, float x, float y, float dot, const char *s, Rgba c)
+{
+    for (; *s; ++s, x += GEN_FONT5X7_CELL * dot) {
+        unsigned ch = (unsigned char)*s;
+        if (ch < 32 || ch > 126) ch = '?';
+        const uint8_t *g = gen_font5x7[ch - 32];
+        for (int col = 0; col < 5; col++)
+            for (int row = 0; row < 8; row++)
+                if (g[col] & (1u << row)) fill_dot(width, height, x + col * dot, y + row * dot, dot, c);
+    }
+}
+
 typedef struct { const char *name; char value[24]; const char *unit; Rgba colour; } Row;
 
 static Rgba rate_colour(double v)
@@ -225,53 +259,56 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
     float k = (float)out_height / 1080.0f;
     if (k < 0.5f) k = 0.5f;
     if (k > 3.0f) k = 3.0f;
-    int scale = (int)lroundf(2.0f * k);         /* font scale: 16 px capitals at 1080 lines */
-    if (scale < 1) scale = 1;
+    float dot = roundf(2.0f * k);               /* the font's dot: 14 pixel capitals at 1080 lines */
+    if (dot < 1) dot = 1;
     const float pad_x = 16 * k, pad_y = 12 * k, gap_x = 12 * k;
-    const float line_h = 11.0f * scale, graph_w = roundf(300 * k), graph_h = roundf(64 * k),
+    const float line_h = GEN_FONT5X7_LINE * dot, graph_w = roundf(300 * k), graph_h = roundf(64 * k),
                 hist_h = roundf(40 * k), radius = 12 * k;
-    const int glyph = 8 * scale;
 
-    Row rows[10];
+    Row rows[11];
     int n = 0;
     rows[n] = (Row){"FPS", "", "", rate_colour(fps)};
     snprintf(rows[n++].value, sizeof rows[0].value, "%.0f", fps);
     if (fps > 0) {
-        rows[n] = (Row){"FRAME", "", "MS", k_text};
+        rows[n] = (Row){"Frame", "", "ms", k_text};
         snprintf(rows[n++].value, sizeof rows[0].value, "%.1f", 1000.0 / fps);
     }
-    rows[n] = (Row){"1% LOW", "", "FPS", rate_colour(low)};
+    rows[n] = (Row){"1% low", "", "FPS", rate_colour(low)};
     snprintf(rows[n++].value, sizeof rows[0].value, "%.0f", low);
-    rows[n] = (Row){"0.1% LOW", "", "FPS", rate_colour(low01)};
+    rows[n] = (Row){"0.1% low", "", "FPS", rate_colour(low01)};
     snprintf(rows[n++].value, sizeof rows[0].value, "%.0f", low01);
-    rows[n] = (Row){"HITCHES", "", "/MIN", s_long_hitches ? k_bad : k_good};
+    rows[n] = (Row){"Hitches", "", "/min", s_long_hitches ? k_bad : k_good};
     snprintf(rows[n++].value, sizeof rows[0].value, "%u", (unsigned)s_long_hitches);
-    rows[n] = (Row){"SPEED", "", "%", speed >= 97 ? k_text : k_warn};
+    rows[n] = (Row){"Speed", "", "%", speed >= 97 ? k_text : k_warn};
     snprintf(rows[n++].value, sizeof rows[0].value, "%.0f", speed);
-    rows[n] = (Row){"SOUND", "", "MS", s_dry ? k_warn : s_audio_ms > 5 ? k_text : k_warn};
+    rows[n] = (Row){"Sound", "", "ms", s_dry ? k_warn : s_audio_ms > 5 ? k_text : k_warn};
     snprintf(rows[n++].value, sizeof rows[0].value, "%.0f", s_audio_ms);
     if (s_dry) {
-        rows[n] = (Row){"DRY", "", "TIMES", k_warn};
+        rows[n] = (Row){"Dry", "", "times", k_warn};
         snprintf(rows[n++].value, sizeof rows[0].value, "%u", s_dry);
     }
     if (*s_pacing) {
-        rows[n] = (Row){"SYNC", "", "", k_dim};
+        rows[n] = (Row){"Sync", "", "", k_dim};
         snprintf(rows[n++].value, sizeof rows[0].value, "%s", s_pacing);
+    }
+    if (*s_backend) {   /* Local change (SDL3, family standard rule 5): the rendering backend in use */
+        rows[n] = (Row){"GPU", "", "", k_text};
+        snprintf(rows[n++].value, sizeof rows[0].value, "%s", s_backend);
     }
 
     float name_w = 0, value_w = 0;
     for (int i = 0; i < n; i++) {
-        float w = (float)(strlen(rows[i].name) * glyph);
+        float w = text_width(rows[i].name, dot);
         if (w > name_w) name_w = w;
-        w = (float)(strlen(rows[i].value) * glyph);
-        if (*rows[i].unit) w += glyph / 2 + (float)(strlen(rows[i].unit) * glyph);
+        w = text_width(rows[i].value, dot);
+        if (*rows[i].unit) w += 5 * k + text_width(rows[i].unit, dot);
         if (w > value_w) value_w = w;
     }
     const int graph = count > 1;
     float inner_w = name_w + gap_x + value_w;
     if (graph && graph_w > inner_w) inner_w = graph_w;
     const int width = (int)ceilf(2 * pad_x + inner_w);
-    const int height = (int)ceilf(2 * pad_y + n * line_h + (graph ? 2 * k + graph_h + 6 * k + hist_h : 0));
+    const int height = (int)ceilf(2 * pad_y + n * line_h + (graph ? 2 * k + 3 * k + graph_h + 6 * k + hist_h : 0));
 
     size_t need = (size_t)width * (size_t)height;
     if (need > s_pixels_cap) {
@@ -294,20 +331,18 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
     }
 
     /* The readouts: name, value, unit (dim) */
-    float y = pad_y;
+    float y = pad_y + dot;   /* (room above for the font's two dots over the line, as the family's) */
     for (int i = 0; i < n; i++) {
-        gen_ovl_draw_text(s_pixels, width, height, (int)pad_x, (int)y, rows[i].name, argb(k_accent2), scale);
-        int vx = (int)(pad_x + name_w + gap_x);
-        gen_ovl_draw_text(s_pixels, width, height, vx, (int)y, rows[i].value, argb(rows[i].colour), scale);
-        if (*rows[i].unit)
-            gen_ovl_draw_text(s_pixels, width, height, vx + (int)strlen(rows[i].value) * glyph + glyph / 2,
-                              (int)y, rows[i].unit, argb(k_dim), scale);
+        draw_chars(width, height, pad_x, y, dot, rows[i].name, k_accent2);
+        const float vx = pad_x + name_w + gap_x;
+        draw_chars(width, height, vx, y, dot, rows[i].value, rows[i].colour);
+        if (*rows[i].unit) draw_chars(width, height, vx + text_width(rows[i].value, dot) + 5 * k, y, dot, rows[i].unit, k_dim);
         y += line_h;
     }
 
     if (graph) {
         /* The frame times, 0-50 ms, with lines at 16.7 and 33.3 ms */
-        const float gx = pad_x, gy = y + 2 * k;
+        const float gx = pad_x, gy = y - dot + 2 * k;
         const float marks[2] = {16.7f, 33.3f};
         blend(width, height, gx, gy, graph_w, graph_h, with_alpha(k_white, 12));
         #define Y_OF(ms) (gy + graph_h - ((ms) / 50.0f < 0 ? 0 : (ms) / 50.0f > 1 ? 1 : (ms) / 50.0f) * graph_h)

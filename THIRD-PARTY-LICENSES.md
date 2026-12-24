@@ -15,7 +15,8 @@ Those retired oracle components exist only in Git history.
 | **minicoro** (`runner/external/minicoro/`) | Game-fiber context switch on an engine-owned, snapshottable stack | Unlicense OR MIT-0; its embedded context-switch assembly derives from LuaCoco (MIT, Mike Pall) | <https://github.com/edubart/minicoro> |
 | **GCC runtime libraries** (when bundled with native releases) | Compiler support and C++ standard library; includes the complete `__clz_tab` integer bit-length table | GPL-3.0 with GCC Runtime Library Exception 3.1 | <https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html> |
 | **MinGW-w64 runtime and winpthreads** (Windows releases) | C runtime startup/support linked into every Windows executable and DLL; `libwinpthread-1.dll` threading runtime | MinGW-w64 runtime terms (ZPL-2.1 and notice-preserving permissive licences); winpthreads MIT AND BSD-3-Clause-Clear | <https://www.mingw-w64.org/> |
-| **SDL2** (`runner/external/SDL2/`) | Windowing, input, rendering, and audio delivery | zlib | <https://libsdl.org> |
+| **SDL3** (`.local/sdl3`, MinGW build; Local change 2026-12-24: the runner moved from SDL2) | Windowing, input, rendering (Vulkan / Direct3D 12 through SDL_GPU), and audio delivery | zlib | <https://libsdl.org> |
+| **pcenginerecomp display shader** (`runner/video/shaders/display.hlsl`, `runner/video/genesis_display_shader.h`, `tools/build_display_shader.py`, the shader and picture-effect parts of `runner/video/genesis_display.c`; Local change 2026-12-24) | Graphics > Shader and its Shader settings page | MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors | `C:\agent\pcenginerecomp` |
 | **zlib 1.3.1** (`external/shared-cores/recomp-persistence-core/third_party/zlib/`) | Save-slot snapshot compression; built static when no system zlib is found | zlib | <https://zlib.net> |
 | **tomlc99** (`recompiler/src/toml.{c,h}`) | TOML parsing for game configuration and preloaded mod metadata | MIT | <https://github.com/cktan/tomlc99> |
 | **recomp-net** (`external/recomp-net/`) | Optional netplay transport and lobby support | MIT | <https://github.com/TechnicallyComputers/recomp-net> |
@@ -29,7 +30,9 @@ License texts are retained with the vendored or submodule sources:
 - `runner/external/clowncommon/LICENCE.txt`
 - `runner/external/minicoro/LICENSE`, plus the LuaCoco MIT notice embedded in
   `runner/external/minicoro/minicoro.h`
-- `runner/external/SDL2/SDL2-2.28.5/COPYING.txt`
+- `licenses/SDL3.md` (also `tools/release/licenses/SDL3.txt` for release packages); the SDL2 sources in
+  `external/SDL2` and `runner/external/SDL2` are no longer built by the runner
+- `licenses/pcenginerecomp-MIT.md`
 - `external/shared-cores/recomp-persistence-core/third_party/zlib/LICENSE`
 - the MIT notice embedded at the top of `recompiler/src/toml.c` and `toml.h`
 - `external/recomp-net/LICENSE`
@@ -40,7 +43,7 @@ applicable notices. [The port record](docs/SEGA_CD_REUSE.md) retains their
 source attribution; cartridge builds do not compile those device sources.
 
 Windows release packages carry `licenses/windows/`: the licence files of the
-MSYS2 packages that supplied each bundled DLL (SDL2, zlib, GCC runtime,
+MSYS2 packages that supplied each bundled DLL (SDL3, zlib, GCC runtime,
 winpthreads) and the statically linked MinGW-w64 runtime, with
 `packages.tsv` naming each package, version and source package.
 

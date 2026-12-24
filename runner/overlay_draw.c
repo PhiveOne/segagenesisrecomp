@@ -100,15 +100,30 @@ void gen_ovl_draw_text(uint32_t *dst, int stride, int h_max,
 }
 
 /* Local change: see overlay_draw.h. */
+/* Local change (2026-12-24, C:\agent\RUNNER_MENUS.md section 1): a toast is the menu's letters (the 8x8 capitals at
+ * 2 pixels a font pixel, the pause menu rows' 14 px in the 640x448 panel) on the menu's navy at Display > Menu
+ * opacity, no border; the runner draws it at 0.8 x the panel's scale. The same box as the family's rh_ui_notice. */
+#define TOAST_PAD 6
 void gen_ovl_notice_size(const char *text, int scale, int *width, int *height)
 {
-    *width = ((int)strlen(text) * 8 + 12) * scale;
-    *height = 18 * scale;
+    const int dot = 2 * (scale < 1 ? 1 : scale);
+    *width = (int)strlen(text) * 8 * dot - dot + TOAST_PAD * dot + 4;
+    *height = 8 * dot + TOAST_PAD * dot + 4;
+}
+
+void gen_ovl_toast_back(uint32_t *dst, int width, int height, int opacity)
+{
+    if (opacity < 0) opacity = 0;
+    if (opacity > 100) opacity = 100;
+    gen_ovl_fill_rect(dst, width, height, 0, 0, width, height,
+                      (uint32_t)(opacity * 255 / 100) << 24 | (GEN_OVL_TOAST_BACK & 0xFFFFFFu));
 }
 
 void gen_ovl_draw_notice(uint32_t *dst, int width, int height,
-                         const char *text, int scale)
+                         const char *text, int scale, int opacity)
 {
-    gen_ovl_fill_rect(dst, width, height, 0, 0, width, height, 0xD10F141Du);
-    gen_ovl_draw_text(dst, width, height, 6 * scale, 5 * scale, text, 0xFFF4F7FCu, scale);
+    const int dot = 2 * (scale < 1 ? 1 : scale);
+    gen_ovl_toast_back(dst, width, height, opacity);
+    gen_ovl_draw_text(dst, width, height, TOAST_PAD * dot / 2 + 2, (height - 7 * dot) / 2, text,
+                      GEN_OVL_TOAST_TEXT, dot);   /* (capitals: 7 of the font's 8 rows) */
 }

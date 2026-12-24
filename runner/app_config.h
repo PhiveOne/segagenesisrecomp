@@ -34,6 +34,12 @@ typedef struct AppConfig {
     int pacing;             /* APP_PACING_VRR / _VSYNC / _TIMER */
     int perf_overlay;       /* 1 = the performance overlay (F10) */
     int perf_overlay_position; /* 0 top left, 1 top right, 2 bottom left, 3 bottom right */
+    /* Local change (SDL3, 2026-12-24): Graphics > Shader and its Shader settings page (video/genesis_display.c),
+     * pcenginerecomp's keys and defaults as the recomp family's runners have them */
+    int shader;             /* 0 off, 1 sharp, 2 CRT, 3 smooth, 4 LCD, 5 mono, 6 CRT mask */
+    int shader_scanline, shader_mask, shader_grid, shader_vignette;   /* 0..100 */
+    int shader_brightness, shader_saturation;                         /* 0..200 */
+    int softness, persistence;                                        /* 0..100 */
     /* audio */
     int volume;             /* 0..100 */
     int audio_freq;         /* requested host-device rate, Hz */

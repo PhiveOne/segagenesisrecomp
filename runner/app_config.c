@@ -41,6 +41,8 @@ int app_config_set_video_default(const char *mode)
     return 1;
 }
 
+static int cfg_clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }   /* Local change */
+
 void app_config_defaults(void)
 {
     g_app_config.window_scale     = 2;
@@ -56,6 +58,11 @@ void app_config_defaults(void)
     g_app_config.pacing = APP_PACING_VRR;   /* Local change */
     g_app_config.perf_overlay = 0;
     g_app_config.perf_overlay_position = 1;
+    g_app_config.shader = 0;   /* Local change (SDL3): pcenginerecomp's defaults */
+    g_app_config.shader_scanline = 24, g_app_config.shader_mask = 22;
+    g_app_config.shader_grid = 26, g_app_config.shader_vignette = 8;
+    g_app_config.shader_brightness = 100, g_app_config.shader_saturation = 100;
+    g_app_config.softness = 0, g_app_config.persistence = 0;
     g_app_config.audio_filter_bypass = 0;
     g_app_config.volume           = 100;
     g_app_config.audio_freq       = 48000;
@@ -190,6 +197,16 @@ int app_config_load(const char *path)
             }
             else if (!strcmp(key, "perf_overlay")) g_app_config.perf_overlay = atoi(val) != 0;
             else if (!strcmp(key, "perf_overlay_position")) g_app_config.perf_overlay_position = atoi(val) & 3;
+            /* Local change (SDL3): the display shader */
+            else if (!strcmp(key, "shader")) g_app_config.shader = cfg_clamp(atoi(val), 0, 6);
+            else if (!strcmp(key, "shader_scanline")) g_app_config.shader_scanline = cfg_clamp(atoi(val), 0, 100);
+            else if (!strcmp(key, "shader_mask")) g_app_config.shader_mask = cfg_clamp(atoi(val), 0, 100);
+            else if (!strcmp(key, "shader_grid")) g_app_config.shader_grid = cfg_clamp(atoi(val), 0, 100);
+            else if (!strcmp(key, "shader_vignette")) g_app_config.shader_vignette = cfg_clamp(atoi(val), 0, 100);
+            else if (!strcmp(key, "shader_brightness")) g_app_config.shader_brightness = cfg_clamp(atoi(val), 0, 200);
+            else if (!strcmp(key, "shader_saturation")) g_app_config.shader_saturation = cfg_clamp(atoi(val), 0, 200);
+            else if (!strcmp(key, "softness")) g_app_config.softness = cfg_clamp(atoi(val), 0, 100);
+            else if (!strcmp(key, "persistence")) g_app_config.persistence = cfg_clamp(atoi(val), 0, 100);
         } else if (section == 1) {
             if (!strcmp(key, "volume")) g_app_config.volume = atoi(val);
             else if (!strcmp(key,"bypass_filter")) g_app_config.audio_filter_bypass=atoi(val)==1;
@@ -345,7 +362,14 @@ int app_config_save(const char *path)
             g_app_config.pacing == APP_PACING_VSYNC ? "vsync" : g_app_config.pacing == APP_PACING_TIMER ? "timer" : "vrr");
     fprintf(f, "; perf_overlay (F10); position 0 top left, 1 top right, 2 bottom left, 3 bottom right\n");
     fprintf(f, "perf_overlay = %d\n", g_app_config.perf_overlay);
-    fprintf(f, "perf_overlay_position = %d\n\n", g_app_config.perf_overlay_position);
+    fprintf(f, "perf_overlay_position = %d\n", g_app_config.perf_overlay_position);
+    /* Local change (SDL3): the display shader (Graphics > Shader, Shader settings) */
+    fprintf(f, "shader = %d ; 0 off, 1 sharp, 2 CRT, 3 smooth, 4 LCD, 5 mono, 6 CRT mask\n"
+               "shader_scanline = %d\nshader_mask = %d\nshader_grid = %d\nshader_vignette = %d\n"
+               "shader_brightness = %d\nshader_saturation = %d\nsoftness = %d\npersistence = %d\n\n",
+            g_app_config.shader, g_app_config.shader_scanline, g_app_config.shader_mask, g_app_config.shader_grid,
+            g_app_config.shader_vignette, g_app_config.shader_brightness, g_app_config.shader_saturation,
+            g_app_config.softness, g_app_config.persistence);
     fprintf(f, "[audio]\n");
     fprintf(f, "enabled = %d\n",           g_app_config.audio_enabled);
     fprintf(f, "volume = %d\n",           g_app_config.volume);

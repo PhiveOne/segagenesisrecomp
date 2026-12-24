@@ -3,9 +3,10 @@
 #include "android_host.h"
 #include "video/genesis_frame_pixels.h"
 #include "video/genesis_hd_gpu.h"
+#include "video/genesis_display.h" /* Local change: SDL3 renderer chain + display shader */
 #include "video/genesis_raster_jobs.h"
 /*
- * main.c â€” shared SDL2 frontend for native Genesis recompilation targets.
+ * main.c Ã¢â¬â shared SDL2 frontend for native Genesis recompilation targets.
  *
  * A game repository supplies g_game_spec, generated 68000 code, ROM identity,
  * and launcher metadata. This frontend owns the clean-room machine runtime,
@@ -26,17 +27,17 @@
 #endif
 #ifndef _WIN32
 #include <sys/stat.h> /* mkdir, for the title screen's .titlescreen folder */
-#include <unistd.h>   /* readlink, ssize_t â€” exe-dir resolution + popen picker */
+#include <unistd.h>   /* readlink, ssize_t Ã¢â¬â exe-dir resolution + popen picker */
 #ifdef __ANDROID__
 #include <dirent.h>   /* ROM scan of the app files dir (no file dialogs) */
 #include <strings.h>  /* strcasecmp */
 #endif
 #endif
 
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 #include "host_window_events.h"
 
-#include "backend_decls.h"   /* own decls â€” native builds have no clownmdemu paths */
+#include "backend_decls.h"   /* own decls Ã¢â¬â native builds have no clownmdemu paths */
 #include "genesis_clocks.h"
 #include "frame_pacer.h"
 #include "audio/mixer.h"
@@ -60,6 +61,8 @@
 #include "console_capture.h"
 #include "online_diagnostics.h"
 
+#include "app_config.h"   /* Local change: the toasts read Menu opacity */
+
 static GenesisLoadHold s_load_hold;
 static SDL_Keycode s_load_key;
 static int s_load_hold_focused;
@@ -74,15 +77,17 @@ static void cancel_load_hold(void)
 static void load_hold_event(const SDL_Event *event, SDL_Window *window)
 {
     if ((event->type == SDL_KEYUP && s_load_hold.source == GENESIS_LOAD_HOLD_KEYBOARD &&
-         event->key.keysym.sym == s_load_key) ||
+         event->key.key == s_load_key) ||
         (s_load_hold.source == GENESIS_LOAD_HOLD_PAD && gamepad_cancels_quickload(event)))
         cancel_load_hold();
-    if (event->type == SDL_WINDOWEVENT && event->window.windowID == SDL_GetWindowID(window)) {
-        if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
+    /* Local change (SDL3): one event type per window event */
+    if (event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST &&
+        event->window.windowID == SDL_GetWindowID(window)) {
+        if (event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
             s_load_hold_focused = 1;
-        else if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
-                 event->window.event == SDL_WINDOWEVENT_HIDDEN ||
-                 event->window.event == SDL_WINDOWEVENT_MINIMIZED) {
+        else if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+                 event->type == SDL_EVENT_WINDOW_HIDDEN ||
+                 event->type == SDL_EVENT_WINDOW_MINIMIZED) {
             s_load_hold_focused = 0;
             cancel_load_hold();
         }
@@ -93,42 +98,100 @@ static void load_hold_event(const SDL_Event *event, SDL_Window *window)
     if (!s_load_hold_focused) (void)gamepad_consume_quickload();
 }
 
+/* Local change (2026-12-24, C:\agent\RUNNER_MENUS.md section 1): toasts and the hold bar at 80% of the pause
+ * menu's letters. The menu's 640x448 panel is fitted to the game picture's box (menu_panel_rect), so its scale in
+ * output pixels is that box's; a toast drawn at 0.8 x it has capitals 80% of the menu rows'. Pictures are
+ * pixel-multiplied by the whole part of that scale, then drawn the rest of the way with linear filtering. */
+#define TOAST_SIZE 0.8f
+static SDL_FRect toast_picture_box(SDL_Renderer *renderer)
+{
+    SDL_FRect r = {0, 0, 0, 0};
+    int ow = 0, oh = 0;
+    SDL_GetRenderOutputSize(renderer, &ow, &oh);
+    if (!SDL_GetRenderLogicalPresentationRect(renderer, &r) || r.w <= 0 || r.h <= 0)
+        r.x = 0, r.y = 0, r.w = (float)ow, r.h = (float)oh;
+    return r;
+}
+static float toast_scale(SDL_Renderer *renderer)
+{
+    const SDL_FRect g = toast_picture_box(renderer);
+    const float panel = g.w / 640.0f < g.h / 448.0f ? g.w / 640.0f : g.h / 448.0f;
+    return TOAST_SIZE * (panel > 0 ? panel : 1.0f);
+}
+/* `pixels` (w x h) into `*tex`, each pixel made f x f (f: the whole part of k, at least 1); linear filtering */
+static void toast_upload(SDL_Renderer *renderer, SDL_Texture **tex, int *tw, int *th,
+                         const uint32_t *pixels, int w, int h, float k)
+{
+    int f = (int)k;
+    if (f < 1) f = 1;
+    if (f > 8) f = 8;
+    if (*tex && (*tw != w * f || *th != h * f)) { SDL_DestroyTexture(*tex); *tex = NULL; }
+    if (!*tex) {
+        *tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w * f, h * f);
+        if (!*tex) return;
+        SDL_SetTextureBlendMode(*tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(*tex, SDL_ScaleModeLinear);
+        *tw = w * f, *th = h * f;
+    }
+    uint32_t *big = (uint32_t *)malloc((size_t)w * f * h * f * 4);
+    if (!big) return;
+    for (int y = 0; y < h * f; y++)
+        for (int x = 0; x < w * f; x++) big[(size_t)y * w * f + x] = pixels[(size_t)(y / f) * w + x / f];
+    SDL_UpdateTexture(*tex, NULL, big, w * f * 4);
+    free(big);
+}
+/* Output pixels with no logical size, for the corner pictures; and back */
+static int toast_output_begin(SDL_Renderer *renderer, int *lw, int *lh)
+{
+    *lw = 0, *lh = 0;
+    SDL_RenderGetLogicalSize(renderer, lw, lh);
+    if (*lw > 0 && *lh > 0) { SDL_RenderSetLogicalSize(renderer, 0, 0); return 1; }
+    return 0;
+}
+static void toast_output_end(SDL_Renderer *renderer, int had, int lw, int lh)
+{
+    if (had) SDL_RenderSetLogicalSize(renderer, lw, lh);
+}
+
+static int s_hold_top = -1;   /* the hold bar's top in output pixels while it shows (-1: not shown) */
+static int s_load_hold_tw, s_load_hold_th;
 static void draw_load_hold(SDL_Renderer *renderer)
 {
+    s_hold_top = -1;
     if (!genesis_load_hold_visible(&s_load_hold)) return;
-    if (!s_load_hold_texture) {
-        s_load_hold_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-            SDL_TEXTUREACCESS_STREAMING, GENESIS_LOAD_HOLD_WIDTH, GENESIS_LOAD_HOLD_HEIGHT);
-        if (!s_load_hold_texture) return;
-        SDL_SetTextureBlendMode(s_load_hold_texture, SDL_BLENDMODE_BLEND);
-    }
+    const float k0 = toast_scale(renderer);
+    const SDL_FRect g = toast_picture_box(renderer);
+    float k = k0;
+    if (GENESIS_LOAD_HOLD_WIDTH * k > g.w && g.w > 0) k = g.w / (float)GENESIS_LOAD_HOLD_WIDTH;   /* (a narrow picture) */
     uint32_t pixels[GENESIS_LOAD_HOLD_WIDTH * GENESIS_LOAD_HOLD_HEIGHT];
-    genesis_load_hold_draw(&s_load_hold, SDL_GetTicks64(), pixels);
-    SDL_UpdateTexture(s_load_hold_texture, NULL, pixels, GENESIS_LOAD_HOLD_WIDTH * 4);
-    int w, h;
-    SDL_RenderGetLogicalSize(renderer, &w, &h);
-    if (w <= 0 || h <= 0) SDL_GetRendererOutputSize(renderer, &w, &h);
-    int width = w - 16;
-    if (width > GENESIS_LOAD_HOLD_WIDTH) width = GENESIS_LOAD_HOLD_WIDTH;
-    if (width <= 0 || h <= 16) return;
-    int height = width * GENESIS_LOAD_HOLD_HEIGHT / GENESIS_LOAD_HOLD_WIDTH;
-    SDL_Rect dst = {(w - width) / 2, h - height - 8, width, height};
-    SDL_RenderCopy(renderer, s_load_hold_texture, NULL, &dst);
+    genesis_load_hold_draw(&s_load_hold, SDL_GetTicks64(), pixels, g_app_config.menu_opacity);
+    toast_upload(renderer, &s_load_hold_texture, &s_load_hold_tw, &s_load_hold_th, pixels,
+                 GENESIS_LOAD_HOLD_WIDTH, GENESIS_LOAD_HOLD_HEIGHT, k);
+    if (!s_load_hold_texture) return;
+    int lw, lh;
+    const int had = toast_output_begin(renderer, &lw, &lh);
+    const float hw = GENESIS_LOAD_HOLD_WIDTH * k, hh = GENESIS_LOAD_HOLD_HEIGHT * k, m = 16 * k;
+    const SDL_FRect dst = {roundf(g.x + (g.w - hw) / 2), roundf(g.y + g.h - hh - m), roundf(hw), roundf(hh)};
+    SDL_RenderTexture(renderer, s_load_hold_texture, NULL, &dst);
+    s_hold_top = (int)dst.y;
+    toast_output_end(renderer, had, lw, lh);
 }
 
 /* ---- Local change: a message in the bottom left corner -------------------
- * Saved and loaded states, for two seconds, in the output's own pixels. */
+ * Saved and loaded states and the like, for two seconds: a toast (RUNNER_MENUS.md section 1, above). */
 static char s_notice[96];
 static Uint32 s_notice_until;
 static SDL_Texture *s_notice_texture;
 static SDL_Renderer *s_notice_renderer;
-static int s_notice_w, s_notice_h, s_notice_stale;
+static int s_notice_w, s_notice_h, s_notice_stale, s_notice_tw, s_notice_th, s_notice_opacity = -1;
+static float s_notice_k;
 
 static void runner_notice(const char *text)
 {
     snprintf(s_notice, sizeof s_notice, "%s", text);
     s_notice_until = SDL_GetTicks() + 2000;
     s_notice_stale = 1;
+    fprintf(stderr, "[runner] %s\n", text);
 }
 
 /* "<done> <slot>", from the number in a native_save_N.bin path. */
@@ -150,39 +213,40 @@ static void draw_notice(SDL_Renderer *renderer)
         s_notice_texture = NULL; s_notice_renderer = renderer; s_notice_stale = 1;
     }
     int expired = (Sint32)(SDL_GetTicks() - s_notice_until) >= 0;
-    if ((expired || s_notice_stale) && s_notice_texture) {
-        SDL_DestroyTexture(s_notice_texture);
+    if (expired) {
+        if (s_notice_texture) SDL_DestroyTexture(s_notice_texture);
         s_notice_texture = NULL;
+        s_notice[0] = 0;
+        return;
     }
-    if (expired) { s_notice[0] = 0; return; }
-    int lw = 0, lh = 0, ow = 0, oh = 0;
-    SDL_RenderGetLogicalSize(renderer, &lw, &lh);
-    if (lw > 0 && lh > 0) SDL_RenderSetLogicalSize(renderer, 0, 0);
-    SDL_GetRendererOutputSize(renderer, &ow, &oh);
+    const float k = toast_scale(renderer);
+    if (s_notice_opacity != g_app_config.menu_opacity || k != s_notice_k) s_notice_stale = 1;   /* (Menu opacity, size) */
     if (s_notice_stale) {
         s_notice_stale = 0;
-        int scale = (oh + 270) / 540;
-        if (scale < 1) scale = 1;
-        gen_ovl_notice_size(s_notice, scale, &s_notice_w, &s_notice_h);
-        while (scale > 1 && s_notice_w > ow)
-            gen_ovl_notice_size(s_notice, --scale, &s_notice_w, &s_notice_h);
+        s_notice_opacity = g_app_config.menu_opacity;
+        s_notice_k = k;
+        gen_ovl_notice_size(s_notice, 1, &s_notice_w, &s_notice_h);
         uint32_t *pixels = (uint32_t *)malloc((size_t)s_notice_w * s_notice_h * 4);
         if (pixels) {
-            gen_ovl_draw_notice(pixels, s_notice_w, s_notice_h, s_notice, scale);
-            s_notice_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                                 SDL_TEXTUREACCESS_STATIC, s_notice_w, s_notice_h);
-            if (s_notice_texture) {
-                SDL_UpdateTexture(s_notice_texture, NULL, pixels, s_notice_w * 4);
-                SDL_SetTextureBlendMode(s_notice_texture, SDL_BLENDMODE_BLEND);
-            }
+            gen_ovl_draw_notice(pixels, s_notice_w, s_notice_h, s_notice, 1, s_notice_opacity);
+            toast_upload(renderer, &s_notice_texture, &s_notice_tw, &s_notice_th, pixels, s_notice_w, s_notice_h, k);
             free(pixels);
         }
     }
-    if (s_notice_texture) {
-        SDL_Rect dst = {oh / 60, oh - s_notice_h - oh / 60, s_notice_w, s_notice_h};
-        SDL_RenderCopy(renderer, s_notice_texture, NULL, &dst);
-    }
-    if (lw > 0 && lh > 0) SDL_RenderSetLogicalSize(renderer, lw, lh);
+    if (!s_notice_texture) return;
+    int lw, lh, ow = 0, oh = 0;
+    const int had = toast_output_begin(renderer, &lw, &lh);
+    SDL_GetRendererOutputSize(renderer, &ow, &oh);
+    const int m = oh / 60;
+    float kk = k;   /* (a message wider than the window: smaller) */
+    if (s_notice_w * kk > ow - 2 * m && s_notice_w > 0) kk = (float)(ow - 2 * m) / (float)s_notice_w;
+    const float tw = roundf(s_notice_w * kk), th = roundf(s_notice_h * kk);
+    float ty = (float)(oh - m) - th;
+    if (s_hold_top >= 0 && ty + th + m > s_hold_top) ty = (float)(s_hold_top - m) - th;   /* (above the hold bar) */
+    if (ty < 0) ty = 0;
+    const SDL_FRect dst = {(float)m, ty, tw, th};
+    SDL_RenderTexture(renderer, s_notice_texture, NULL, &dst);
+    toast_output_end(renderer, had, lw, lh);
 }
 
 /* =========================================================================
@@ -239,7 +303,7 @@ static void init_exe_dir(const char *argv0)
 #ifdef __ANDROID__
     /* Android: the process image is the system app_process and its directory
      * is read-only. Anchor config/saves in the app's external files dir
-     * (/sdcard/Android/data/<pkg>/files â€” user- and adb-visible), and chdir
+     * (/sdcard/Android/data/<pkg>/files Ã¢â¬â user- and adb-visible), and chdir
      * there so cwd-relative outputs (dispatch_misses.toml) land with them. */
     {
         const char *ext = SDL_AndroidGetExternalStoragePath();
@@ -282,7 +346,7 @@ const char *exe_relative(const char *filename)
 
 #ifdef __ANDROID__
 /* The app files dir also holds savestates and RAM dumps with ROM-ish
- * extensions (native_save_N.bin, ramdump_native.bin) â€” a bare extension
+ * extensions (native_save_N.bin, ramdump_native.bin) Ã¢â¬â a bare extension
  * scan can boot one as a "ROM" and abort. Genesis carts carry "SEGA" at
  * 0x100; require it for .bin/.md/.gen (interleaved .smd is exempt). */
 static int rom_has_sega_header(const char *path)
@@ -335,7 +399,7 @@ static int run_picker_cmd(const char *cmd, char *out, size_t max_len)
 #if RECOMP_LAUNCHER
 #include "app_launcher.h"
 /* Shared recomp-ui launcher C ABI. The header is supplied through the game
- * target's include dirs (recomp-ui/src) via recomp_ui.cmake â€” the engine repo
+ * target's include dirs (recomp-ui/src) via recomp_ui.cmake Ã¢â¬â the engine repo
  * itself does NOT vendor recomp-ui, so this is only reachable when a game opts
  * in by defining RECOMP_LAUNCHER. */
 #include "recomp_launcher.h"
@@ -372,9 +436,9 @@ static GameVideoFrame s_video_frame;
 static SDL_Renderer *s_video_renderer;
 static SDL_Texture **s_video_texture;
 
-/* â”€â”€ Present-time screen-color LUT (verified-enhancement video) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* Ã¢ââ¬Ã¢ââ¬ Present-time screen-color LUT (verified-enhancement video) Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬
  * Opt-in via GENESIS_SCREEN={raw,crt,trinitron,composite,linear}; default
- * raw=passthrough. Applied to a COPY of s_framebuf at SDL-upload time only â€”
+ * raw=passthrough. Applied to a COPY of s_framebuf at SDL-upload time only Ã¢â¬â
  * NEVER to s_framebuf itself, so [FBHASH], PNG dumps, and any verify path stay
  * defined on the raw VDP output and remain byte-identical with the screen off.
  * See video/color_lut.h. */
@@ -411,11 +475,11 @@ static void color_lut_setup(void)
     }
 }
 
-/* â”€â”€ Widescreen (16:9) opt-in â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* Ã¢ââ¬Ã¢ââ¬ Widescreen (16:9) opt-in Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬Ã¢ââ¬
  * User toggle via GENESIS_WIDESCREEN={1,on,yes,true} (default off) and
  * GENESIS_WIDESCREEN_COLUMNS=<cells/side> (default 8). The toggle only
  * ARMS widescreen; whether a given frame actually renders wide is decided
- * per frame in widescreen_update_for_frame() â€” it requires the game to be
+ * per frame in widescreen_update_for_frame() Ã¢â¬â it requires the game to be
  * ws_capable (per-game [widescreen] config) AND in an eligible game mode,
  * otherwise the authentic 4:3 view is pillarboxed inside the wider buffer.
  * With the toggle off, ws_extra stays 0 and output is byte-identical 4:3. */
@@ -424,6 +488,37 @@ static int s_ws_user_cells = 8;   /* requested extra 8px cells per side */
 static int s_ws_bgdiag_on  = 0;   /* GENESIS_WS_BGDIAG: Plane B parallax diagnostic */
 static int s_ws_bar_black  = 1;   /* pillarbox bars: black (default); GENESIS_WS_BARS=backdrop for seamless */
 static int s_frame_texture_filtered = 0; /* actual SDL texture scale mode */
+
+/* Local change (SDL3, 2026-12-24): Graphics > Shader (video/genesis_display.c). The shader rebuilds sharp or
+ * smooth pixels itself from bilinear samples (as in pcenginerecomp), so with a shader on the game's texture
+ * filters linearly; otherwise Graphics > Smooth picture decides. */
+static void genesis_display_configure_from_app(void)
+{
+    GenesisShaderSettings c;
+    c.shader = g_app_config.shader;
+    c.scanline = g_app_config.shader_scanline, c.mask = g_app_config.shader_mask;
+    c.grid = g_app_config.shader_grid, c.vignette = g_app_config.shader_vignette;
+    c.brightness = g_app_config.shader_brightness, c.saturation = g_app_config.shader_saturation;
+    c.softness = g_app_config.softness, c.persistence = g_app_config.persistence;
+    genesis_display_configure(&c);
+}
+static int frame_scale_linear(void)
+{
+    return g_app_config.linear_filter || (g_app_config.shader > 0 && genesis_display_shader_ready());
+}
+static void frame_scale_apply(SDL_Texture *texture)
+{
+    const SDL_ScaleMode mode = frame_scale_linear() ? SDL_ScaleModeLinear : SDL_ScaleModeNearest;
+    if (texture && SDL_SetTextureScaleMode(texture, mode) == 0)
+        s_frame_texture_filtered = mode != SDL_ScaleModeNearest;
+}
+/* The game's picture, through the display shader when one is chosen */
+static void draw_game_picture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *src)
+{
+    genesis_display_begin(renderer);
+    SDL_RenderCopy(renderer, texture, src, NULL);
+    genesis_display_end(renderer);
+}
 static unsigned s_hd_scale=1;
 static int s_hd_requested;
 #if RECOMP_LAUNCHER
@@ -498,7 +593,7 @@ static int runtime_ui_set(void *p, const RecompRuntimeUiItem *i, int v) {
         app_config_apply_video(g_game_spec.video);s_ws_user_on=0;
     } else if (!strcmp(i->key, RECOMP_RUNTIME_UI_KEY_FULLSCREEN)) {
         g_app_config.fullscreen = v;
-        SDL_SetWindowFullscreen(c->window, genesis_android_fullscreen_flags(v == 2 ? SDL_WINDOW_FULLSCREEN : v == 1 ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+        SDL_SetWindowFullscreen(c->window, genesis_android_fullscreen_flags(v == 2 ? SDLC_WINDOW_FULLSCREEN_EXCLUSIVE /* Local change: SDL3 */ : v == 1 ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     } else if (!strcmp(i->key, RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE)) {
         g_app_config.window_scale = v;
         if (!(SDL_GetWindowFlags(c->window) & SDL_WINDOW_FULLSCREEN)) SDL_SetWindowSize(c->window, 320*v, 224*v);
@@ -513,10 +608,8 @@ static int runtime_ui_set(void *p, const RecompRuntimeUiItem *i, int v) {
             g_game_spec.video->configure(v == RECOMP_RUNTIME_UI_VIEW_ADAPTIVE ? "fit" : "off");
         if (v == RECOMP_RUNTIME_UI_VIEW_FIXED_16_9) s_ws_user_cells = 8;
     } else if (!strcmp(i->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER)) {
-        SDL_ScaleMode mode = v ? SDL_ScaleModeLinear : SDL_ScaleModeNearest;
         g_app_config.linear_filter = v;
-        if (SDL_SetTextureScaleMode(c->texture, mode) == 0)
-            s_frame_texture_filtered = mode != SDL_ScaleModeNearest;
+        frame_scale_apply(c->texture);   /* Local change (SDL3): the shader may keep it linear */
     } else if (!strcmp(i->key, RECOMP_RUNTIME_UI_KEY_VOLUME)) {
         g_app_config.volume = v; audio_set_master_volume(v);
     } else return 0; return 1;
@@ -551,8 +644,8 @@ static int runtime_ui_pointer_event(SDL_Renderer *renderer,const SDL_Event *ev,i
     static SDL_FingerID finger;
     RecompRuntimeUi *ui=s_runtime_ui.ui;
     if(!recomp_runtime_ui_is_open(ui) ||
-       (ev->type==SDL_WINDOWEVENT && (ev->window.event==SDL_WINDOWEVENT_FOCUS_LOST ||
-        ev->window.event==SDL_WINDOWEVENT_SIZE_CHANGED)) || ev->type==SDL_APP_WILLENTERBACKGROUND) {
+       ev->type==SDL_EVENT_WINDOW_FOCUS_LOST || ev->type==SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+       ev->type==SDL_APP_WILLENTERBACKGROUND) {   /* Local change (SDL3): one event type per window event */
         owner=0;recomp_runtime_ui_handle_pointer(ui,width,height,0,0,-1);
         return 0;
     }
@@ -629,7 +722,7 @@ static void widescreen_setup(void)
 /* TCP debug hook (`ws_set` in cmd_server.c): arm/disarm the user widescreen
  * request at runtime, exactly like the runtime-overlay view toggle. Lets
  * probes script the mid-level 16:9 arm transition (margin 0 -> N) without a
- * relaunch. Engine-side state only â€” no game RAM is touched. Returns the new
+ * relaunch. Engine-side state only Ã¢â¬â no game RAM is touched. Returns the new
  * value. The launcher overlay UI (if open) is not re-synced; cosmetic only. */
 int runner_ws_set_user(int on)
 {
@@ -647,11 +740,11 @@ static int ws_armed(void) { return !s_video_frame.viewport && s_ws_user_on && g_
 static int ws_canvas_w(void) { return 320 + 2 * s_ws_user_cells * 8; }
 /* Height (px) that makes that canvas width a true 16:9 frame. The canvas is
  * physically wider (2:1 at 8 cells), so the present path scales the authentic
- * 224-line image into this height to fill the 16:9 window edge-to-edge â€”
+ * 224-line image into this height to fill the 16:9 window edge-to-edge Ã¢â¬â
  * gameplay full-bleed, menus pillarboxed inside it (see gvdp pillarbox). */
 static int ws_canvas_h(void) { return ws_canvas_w() * WS_ASPECT_H / WS_ASPECT_W; }
 
-/* Expanded palette: 192 entries (64 CRAM Ã— 3 brightness levels).
+/* Expanded palette: 192 entries (64 CRAM Ãâ 3 brightness levels).
  * colour_updated_cb converts each entry from Genesis format to ARGB8888. */
 static uint32_t s_cram[192];
 
@@ -756,7 +849,7 @@ static void update_render_logical_size(SDL_Renderer *renderer)
     int w;
     int h;
 
-    /* Widescreen: present on a true 16:9 logical canvas (canvas_w Ã— 16:9 height)
+    /* Widescreen: present on a true 16:9 logical canvas (canvas_w Ãâ 16:9 height)
      * so the content fills the 16:9 window with no SDL letterbox. The authentic
      * 224-line frame scales into the 16:9 height; gameplay is full-bleed and
      * non-gameplay screens carry their pillarbox bars within the canvas. */
@@ -1032,7 +1125,7 @@ int runner_custom_video_set(const char *mode, int window_w, int window_h)
 /* Decide the widescreen margin for the frame about to run, then (a) tell the
  * VDP how many extra columns to render and (b) write the same per-side margin
  * (in pixels) to the per-game RAM word so the recompiled 68K widens its own
- * object-cull / tile-load bounds to match. extra==0 â‡’ authentic 4:3 and a
+ * object-cull / tile-load bounds to match. extra==0 Ã¢â¡â authentic 4:3 and a
  * vanilla game frame. Called immediately before machine_run_frame(), where the
  * game executes (scanline-interleaved) and the VDP renders. */
 static void widescreen_update_for_frame(void)
@@ -1078,9 +1171,9 @@ static void widescreen_update_for_frame(void)
     gvdp_set_bgdiag(s_ws_bgdiag_on);
 
     /* Arm the fixed 16:9 output canvas: while widescreen is on for a capable
-     * game, EVERY frame emits the full canvas width â€” gameplay fills it with
+     * game, EVERY frame emits the full canvas width Ã¢â¬â gameplay fills it with
      * widened content (extra_px>0), other screens center the authentic view and
-     * pillarbox the sides (extra_px==0) â€” so the window never resizes. The width
+     * pillarbox the sides (extra_px==0) Ã¢â¬â so the window never resizes. The width
      * matches the window the engine opened ((320 + 2*cells*8) * 2). 0 disarms
      * (authentic 4:3, byte-identical). Decoupled from extra_px on purpose. */
     int canvas_w = (!s_video_frame.viewport && s_ws_user_on && g_game_layout.ws_capable)
@@ -1164,8 +1257,8 @@ static cc_bool input_requested_cb(void *user_data,
     /* Dev-driven sources ((.input scripts, --script-* flags, TCP set_input)
      * MERGE with the live keyboard/gamepad instead of replacing it: a button
      * held by ANY source reads as held. Unattended runs stay deterministic
-     * (nobody typing â‡’ identical stream), but a human can always grab the
-     * controls mid-script â€” previously a script parked on WAIT_RAM16 or a
+     * (nobody typing Ã¢â¡â identical stream), but a human can always grab the
+     * controls mid-script Ã¢â¬â previously a script parked on WAIT_RAM16 or a
      * finished TCP probe locked the keyboard out entirely. Sources can only
      * ADD buttons, never mask a live press. Timeline scripts address both
      * native ports; enhanced actors can read the independent P3/P4 masks. */
@@ -1209,7 +1302,7 @@ static cc_bool input_requested_cb(void *user_data,
         }
     }
 
-    /* TCP debug server input (set_input command) â€” additive, same merge rule
+    /* TCP debug server input (set_input command) Ã¢â¬â additive, same merge rule
      * as the script sources above. `set_input keys=off` clears it entirely.
      * Bit mapping matches Genesis: Up=0,Down=1,Left=2,Right=3,B=4,C=5,A=6,Start=7 */
     if (player_id == 0 && s_tcp_input_active) {
@@ -1323,7 +1416,7 @@ static void collect_sim_input(GenesisSimInput *in)
  * these buffers and flush once per frame so we can mix FM + PSG together.
  *
  * Sizes: ~887 FM stereo frames / video-frame and ~3729 PSG mono frames /
- * video-frame at 60 Hz NTSC.  4Ã— headroom handles timing jitter.
+ * video-frame at 60 Hz NTSC.  4Ãâ headroom handles timing jitter.
  */
 #define FM_ACCUM_FRAMES  4096
 #define PSG_ACCUM_FRAMES 16384
@@ -1513,7 +1606,7 @@ static const char *resolve_runner_path(const char *path, char *buf, size_t buf_l
 /* Own-backend save container: versioned magic, then the glue blob (M68K regs,
  * frame count, cycle accumulators, V-int/H-int latches), WRAM, the whole machine
  * (VDP + bus incl. Z80 RAM/SRAM + the full embedded superzazu Z80 core), and
- * both audio chips. Raw-struct format, private to a build â€” same convention as
+ * both audio chips. Raw-struct format, private to a build Ã¢â¬â same convention as
  * the clownmdemu-path states (which dumped g_clownmdemu raw); the magic keeps
  * the formats from being confused. GROWNS3 adds pending H-int ownership to
  * the glue state. GROWNS2 used the declown-headers machine
@@ -1826,12 +1919,12 @@ int runner_load_state_file(const char *path)
  * The machine holds cartridge SRAM in its bus state
  * but never writes it to disk: its save_file_* callbacks drive Mega-CD
  * backup RAM only (bus-sub-m68k.c), not cartridge SRAM. So the runner owns
- * SRAM persistence â€” load the .srm at boot, auto-flush it shortly after the
+ * SRAM persistence Ã¢â¬â load the .srm at boot, auto-flush it shortly after the
  * game writes a save, and flush once more on exit.
  *
  * Fully game-agnostic: cartridges without battery SRAM report size==0 /
  * non_volatile==false (Sonic 1 & 2), so every entry point below no-ops for
- * them. Nothing here knows a game-specific address â€” the SRAM geometry comes
+ * them. Nothing here knows a game-specific address Ã¢â¬â the SRAM geometry comes
  * from the ROM header parse.
  * ========================================================================= */
 
@@ -1973,7 +2066,7 @@ static void runner_sram_init_and_load(const char *rom_path)
          * cart; splicing it in leaves partial/foreign bytes in SRAM and the game
          * can boot into a corrupt save state. Reject -> start fresh (the buffer
          * keeps its power-on contents). Game-agnostic: only the size is checked
-         * here â€” per-save semantic validity (slot checksums, etc.) is the game's
+         * here Ã¢â¬â per-save semantic validity (slot checksums, etc.) is the game's
          * own responsibility, so a correctly-sized but game-"bad" save still
          * loads (the game must handle that). A title may explicitly declare
          * a known shorter image using the same low-address layout. */
@@ -2230,7 +2323,7 @@ static void write_framelog(uint32_t frame)
     /* Read work RAM as big-endian. The two backends keep WRAM in different
      * buffers: clownmdemu in a word array (state.m68k.ram), the own backend
      * in our byte array (g_ram). Reading the wrong one yields a stale/blank
-     * log â€” which is why the own-backend framelog must source g_ram so the
+     * log Ã¢â¬â which is why the own-backend framelog must source g_ram so the
      * two logs are directly diffable (clean-room A/B against the oracle). */
     extern uint8_t g_ram[0x010000];
     #define EMU_BYTE(addr) ((uint8_t)g_ram[(addr) & 0xFFFF])
@@ -2240,7 +2333,7 @@ static void write_framelog(uint32_t frame)
 
     /* Universal fields come from g_game_layout. Game-specific fields
      * (cnt $F628, scrl $F700, plc $F680, P1 ctrl mirrors, Sonic-1
-     * object-slot offsets) keep raw addresses â€” they are S1-shaped
+     * object-slot offsets) keep raw addresses Ã¢â¬â they are S1-shaped
      * debug telemetry and are decorative on other games. Use the
      * FrameRecord ring + per-game fill_frame_record() for game-
      * specific debug data. */
@@ -2253,7 +2346,7 @@ static void write_framelog(uint32_t frame)
     /* Game-agnostic divergence signal: FNV-1a-64 over the full 64 KB of work
      * RAM, sourced from the backend's authoritative WRAM (the EMU_* macros pick
      * g_ram vs clownmdemu ram per build), so a native vs oracle framelog diff
-     * pinpoints the first frame at which 68K memory state diverges â€” without
+     * pinpoints the first frame at which 68K memory state diverges Ã¢â¬â without
      * relying on any per-game address. The Sonic-shaped fields below stay for
      * S1 telemetry; on other games read `wh` (and DUMP_RAM at the divergent
      * frame to localise the bytes). */
@@ -2282,7 +2375,7 @@ static void write_framelog(uint32_t frame)
             EMU_WORD(player + 0x12),  /* player Y velocity */
             EMU_WORD(player + 0x14),  /* player inertia */
             EMU_BYTE(player + 0x24),  /* player routine     */
-            EMU_BYTE(0xF602),  /* P1 held (logical) â€” S1-shaped */
+            EMU_BYTE(0xF602),  /* P1 held (logical) Ã¢â¬â S1-shaped */
             EMU_BYTE(0xF603),  /* P1 pressed (logical) */
             EMU_BYTE(0xF604),  /* P1 held (physical) */
             EMU_BYTE(0xF605),  /* P1 pressed (physical) */
@@ -2307,11 +2400,11 @@ static void write_framelog(uint32_t frame)
  * have parked the game fiber at a block-entry breakpoint. When the
  * game fiber is parked we own the main thread and must keep
  * cmd_server polling alive until a TCP command (rdb_step/continue/
- * step_over) sets g_rdb_resume_now â€” at which point we SwitchToFiber
+ * step_over) sets g_rdb_resume_now Ã¢â¬â at which point we SwitchToFiber
  * back. If the resumed fiber parks again, we loop. Exits when the
  * fiber yielded for any other reason (vblank / cycle budget / done).
  *
- * Safe to call unconditionally after Iterate â€” if the fiber didn't
+ * Safe to call unconditionally after Iterate Ã¢â¬â if the fiber didn't
  * park for a break, glue_game_yielded_for_break() is 0 and we return
  * immediately.
  */
@@ -2646,7 +2739,7 @@ static int live_post_drain(void *ctx)
     (void)ctx;
     /* Tier-3: deterministic pre-resample mixer capture (env-gated). */
     dump_predrc(s_fm_accum, s_fm_count, s_psg_accum, s_psg_count);
-    /* Observability runs regardless â€” we want to detect boops in
+    /* Observability runs regardless Ã¢â¬â we want to detect boops in
      * whichever backend is providing samples. */
     audio_obs_ingest_fm ((const int16_t *)s_fm_accum,  s_fm_count);
     audio_obs_ingest_psg((const int16_t *)s_psg_accum, s_psg_count);
@@ -2904,7 +2997,7 @@ static void local_states_modal(SDL_Renderer *renderer, SDL_Texture *game,
                 }
                 if (ev.type != SDL_KEYDOWN) continue;
                 int mode = genesis_local_states_is_open();
-                SDL_Keycode key = ev.key.keysym.sym;
+                SDL_Keycode key = ev.key.key;
                 if (!ev.key.repeat && (key == SDLK_ESCAPE || key == SDLK_F7 || key == SDLK_F8))
                     genesis_local_states_cancel();
                 else if (key == SDLK_LEFT) genesis_local_states_move(-1);
@@ -2915,7 +3008,7 @@ static void local_states_modal(SDL_Renderer *renderer, SDL_Texture *game,
                     if (genesis_local_states_accept() && mode == 1) {
                         audio_discard_playback();
                     }
-                } else if (!ev.key.repeat && mode == 2 && key == SDLK_s)
+                } else if (!ev.key.repeat && mode == 2 && key == SDLK_S)
                     genesis_local_states_save();
             } while (*running && window_poll_event(&ev));
         }
@@ -2956,7 +3049,7 @@ static void local_states_modal(SDL_Renderer *renderer, SDL_Texture *game,
         SDL_Rect src = {0, 0, s_screen_width, s_screen_height};
         SDL_Rect dst = states_panel_rect(renderer, pw, ph);   /* Local change: shared with the mouse */
         SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, game, &src, NULL);
+        draw_game_picture(renderer, game, &src);   /* Local change: SDL3 display shader */
         SDL_RenderCopy(renderer, panel, NULL, &dst);
         SDL_RenderPresent(renderer);
     }
@@ -3233,8 +3326,9 @@ int pause_menu_host_get(PauseMenuId id)
     switch (id) {
     case PM_FULLSCREEN: {
         Uint32 f = s_pm_window ? SDL_GetWindowFlags(s_pm_window) : 0;
-        if ((f & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP) return 1;
-        return (f & SDL_WINDOW_FULLSCREEN) ? 2 : 0;
+        /* Local change (SDL3): one fullscreen flag; exclusive is the window with a display mode of its own */
+        if (!(f & SDL_WINDOW_FULLSCREEN)) return 0;
+        return SDL_GetWindowFullscreenMode(s_pm_window) ? 2 : 1;
     }
     case PM_WINDOW_SCALE:   return g_app_config.window_scale;
     case PM_VIEW_MODE:
@@ -3249,6 +3343,15 @@ int pause_menu_host_get(PauseMenuId id)
     case PM_MOUSE_HIDE:     return g_app_config.mouse_hide;   /* Local change */
     case PM_INTEGER_SCALE:  return g_app_config.integer_scale;
     case PM_LINEAR_FILTER:  return g_app_config.linear_filter;
+    case PM_SHADER:            return g_app_config.shader;   /* Local change (SDL3) */
+    case PM_SHADER_SCANLINE:   return g_app_config.shader_scanline;
+    case PM_SHADER_MASK:       return g_app_config.shader_mask;
+    case PM_SHADER_GRID:       return g_app_config.shader_grid;
+    case PM_SHADER_VIGNETTE:   return g_app_config.shader_vignette;
+    case PM_SHADER_BRIGHTNESS: return g_app_config.shader_brightness;
+    case PM_SHADER_SATURATION: return g_app_config.shader_saturation;
+    case PM_SOFTNESS:          return g_app_config.softness;
+    case PM_PERSISTENCE:       return g_app_config.persistence;
     case PM_FRAME_PACING:   return g_app_config.pacing;   /* Local change */
     case PM_PERF_OVERLAY:   return g_app_config.perf_overlay;
     case PM_PERF_POSITION:  return g_app_config.perf_overlay_position;
@@ -3285,7 +3388,7 @@ int pause_menu_host_set(PauseMenuId id, int v)
     case PM_FULLSCREEN:
         if (v < 0 || v > 2 || !s_pm_window) return 0;
         if (v) g_app_config.fullscreen = v;   /* F11 toggles back to this mode */
-        SDL_SetWindowFullscreen(s_pm_window, v == 2 ? SDL_WINDOW_FULLSCREEN
+        SDL_SetWindowFullscreen(s_pm_window, v == 2 ? SDLC_WINDOW_FULLSCREEN_EXCLUSIVE   /* Local change: SDL3 */
                                            : v == 1 ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
         if (!v) { g_app_config.fullscreen = 0; pm_apply_window_size(); }
         update_render_logical_size(s_pm_renderer);
@@ -3316,13 +3419,30 @@ int pause_menu_host_set(PauseMenuId id, int v)
         g_app_config.integer_scale = v != 0;
         if (s_pm_renderer) SDL_RenderSetIntegerScale(s_pm_renderer, v ? SDL_TRUE : SDL_FALSE);
         return 1;
-    case PM_LINEAR_FILTER: {
-        SDL_ScaleMode mode = v ? SDL_ScaleModeLinear : SDL_ScaleModeNearest;
+    case PM_LINEAR_FILTER:
         g_app_config.linear_filter = v != 0;
-        if (s_pm_texture && SDL_SetTextureScaleMode(s_pm_texture, mode) == 0)
-            s_frame_texture_filtered = mode != SDL_ScaleModeNearest;
+        frame_scale_apply(s_pm_texture);   /* Local change (SDL3): the shader may keep it linear */
         return 1;
-    }
+    /* Local change (SDL3, 2026-12-24): Graphics > Shader and the Shader settings page */
+    case PM_SHADER:
+        if (v < 0 || v > 6) return 0;
+        g_app_config.shader = v;
+        genesis_display_configure_from_app();
+        frame_scale_apply(s_pm_texture);
+        if (v > 0 && !genesis_display_shader_ready())
+            runner_notice(s_hd_scale > 1 ? "The shader needs Resolution scale: Native"
+                                         : "The shader needs Vulkan or Direct3D 12");
+        return 1;
+    case PM_SHADER_SCANLINE:   g_app_config.shader_scanline = v;   genesis_display_configure_from_app(); return 1;
+    case PM_SHADER_MASK:       g_app_config.shader_mask = v;       genesis_display_configure_from_app(); return 1;
+    case PM_SHADER_GRID:       g_app_config.shader_grid = v;       genesis_display_configure_from_app(); return 1;
+    case PM_SHADER_VIGNETTE:   g_app_config.shader_vignette = v;   genesis_display_configure_from_app(); return 1;
+    case PM_SHADER_BRIGHTNESS: g_app_config.shader_brightness = v; genesis_display_configure_from_app(); return 1;
+    case PM_SHADER_SATURATION: g_app_config.shader_saturation = v; genesis_display_configure_from_app(); return 1;
+    case PM_SOFTNESS:
+        g_app_config.softness = v; genesis_display_configure_from_app(); genesis_display_effects_forget(); return 1;
+    case PM_PERSISTENCE:
+        g_app_config.persistence = v; genesis_display_configure_from_app(); genesis_display_effects_forget(); return 1;
     case PM_RESOLUTION_SCALE:
         if (pm_netplay() || v < 0 || v > 6) return 0;
         g_app_config.internal_scale = s_pm_res_scales[v]; return 1;   /* next launch */
@@ -3468,7 +3588,7 @@ static PauseMenuResult pause_menu_modal(SDL_Renderer *renderer, SDL_Texture *gam
                 if (pm_is_hotkey(pause_menu_capture_id())) {   /* Local change: hotkeys */
                     PauseMenuId hk = (PauseMenuId)pause_menu_capture_id();
                     if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
-                        SDL_Scancode sc = ev.key.keysym.scancode;
+                        SDL_Scancode sc = ev.key.scancode;
                         if (sc == SDL_SCANCODE_ESCAPE) pause_menu_capture_end(PM_CAPTURE_CANCELLED);
                         else if (sc == SDL_SCANCODE_DELETE) {
                             *pm_hotkey_key(hk) = 0;
@@ -3477,7 +3597,7 @@ static PauseMenuResult pause_menu_modal(SDL_Renderer *renderer, SDL_Texture *gam
                             pause_menu_capture_end(PM_CAPTURE_CLEARED);
                         } else { pm_bind_hotkey_key(hk, (int)sc); pause_menu_capture_end(PM_CAPTURE_BOUND); }
                     } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                        pm_bind_hotkey_pad(hk, ev.cbutton.button);
+                        pm_bind_hotkey_pad(hk, ev.gbutton.button);
                         pause_menu_capture_end(PM_CAPTURE_BOUND);
                     }   /* sticks and triggers can't be hotkeys */
                     if (pause_menu_capture_id() < 0) {
@@ -3489,7 +3609,7 @@ static PauseMenuResult pause_menu_modal(SDL_Renderer *renderer, SDL_Texture *gam
                 if (pause_menu_capture_id() >= 0) {   /* binding capture */
                     int b = pause_menu_capture_id() - PM_BIND_FIRST;
                     if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
-                        SDL_Scancode sc = ev.key.keysym.scancode;
+                        SDL_Scancode sc = ev.key.scancode;
                         if (sc == SDL_SCANCODE_ESCAPE) pause_menu_capture_end(PM_CAPTURE_CANCELLED);
                         else if (sc == SDL_SCANCODE_DELETE) {
                             g_input_map.p[s_pm_player].key[b] = 0;
@@ -3497,13 +3617,13 @@ static PauseMenuResult pause_menu_modal(SDL_Renderer *renderer, SDL_Texture *gam
                             pause_menu_capture_end(PM_CAPTURE_CLEARED);
                         } else { pm_bind_key(b, (int)sc); pause_menu_capture_end(PM_CAPTURE_BOUND); }
                     } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                        GamepadBind g = {GP_BIND_BUTTON, ev.cbutton.button, 0};
+                        GamepadBind g = {GP_BIND_BUTTON, ev.gbutton.button, 0};
                         pm_bind_pad(b, g); pause_menu_capture_end(PM_CAPTURE_BOUND);
                     } else if (ev.type == SDL_CONTROLLERAXISMOTION &&
-                               (ev.caxis.value > 20000 || ev.caxis.value < -20000)) {
-                        int trigger = ev.caxis.axis >= SDL_CONTROLLER_AXIS_TRIGGERLEFT;
-                        GamepadBind g = {GP_BIND_AXIS, ev.caxis.axis,
-                                         (trigger || ev.caxis.value > 0) ? +1 : -1};
+                               (ev.gaxis.value > 20000 || ev.gaxis.value < -20000)) {
+                        int trigger = ev.gaxis.axis >= SDL_CONTROLLER_AXIS_TRIGGERLEFT;
+                        GamepadBind g = {GP_BIND_AXIS, ev.gaxis.axis,
+                                         (trigger || ev.gaxis.value > 0) ? +1 : -1};
                         pm_bind_pad(b, g); pause_menu_capture_end(PM_CAPTURE_BOUND);
                     }
                     if (pause_menu_capture_id() < 0) {   /* done: don't act on the held input */
@@ -3517,7 +3637,7 @@ static PauseMenuResult pause_menu_modal(SDL_Renderer *renderer, SDL_Texture *gam
                     continue;
                 }
                 if (ev.type != SDL_KEYDOWN) continue;
-                switch (ev.key.keysym.sym) {
+                switch (ev.key.key) {
                 case SDLK_PAGEUP:   pause_menu_input(PM_IN_PREV_SECTION); break;
                 case SDLK_PAGEDOWN: pause_menu_input(PM_IN_NEXT_SECTION); break;
                 case SDLK_UP:     pause_menu_input(PM_IN_UP); break;
@@ -3568,7 +3688,7 @@ static PauseMenuResult pause_menu_modal(SDL_Renderer *renderer, SDL_Texture *gam
         SDL_Rect dst = menu_panel_rect(renderer, pw, ph);   /* Local change: shared with the mouse */
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, game, &src, NULL);
+        draw_game_picture(renderer, game, &src);   /* Local change: SDL3 display shader */
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, (Uint8)(g_app_config.menu_dim * 255 / 100));
         SDL_RenderFillRect(renderer, NULL);
@@ -3826,11 +3946,11 @@ int main(int argc, char *argv[])
      * Default 0 = use NTSC 59.94 Hz. Non-zero forces the pacer to wait
      * until 1/N seconds have elapsed per frame. Both binaries can be
      * launched with the same --target-fps so they run in wall-clock
-     * lockstep â€” making wall-frame N a meaningful sync key in addition
+     * lockstep Ã¢â¬â making wall-frame N a meaningful sync key in addition
      * to the state-marker sync compare_runs.py uses by default. */
     double target_fps_cli = 0.0;
 
-    /* --mem-write-log=ADDR1,ADDR2,...[@FRAMES]  â€” arm at boot so we catch
+    /* --mem-write-log=ADDR1,ADDR2,...[@FRAMES]  Ã¢â¬â arm at boot so we catch
      * gm=0 writes that TCP arming misses due to startup latency. */
     const char *mem_write_log_spec = NULL;
     const char *wav_path = NULL;
@@ -3845,7 +3965,7 @@ int main(int argc, char *argv[])
     uint32_t capture_written = 0, capture_exit_at = 0;
     int capture_mode = 0, capture_wav_started = 0, capture_failed = 0;
 
-    /* --exec-coverage-out PATH â€” at exit, dump the clean-room interpreter's
+    /* --exec-coverage-out PATH Ã¢â¬â at exit, dump the clean-room interpreter's
      * always-on executed-PC set as text. In the named GENESIS_EXECUTION_PROFILE=lle build this is
      * whole-program coverage; otherwise it contains only any Tier-3 floor
      * capsules that ran during native execution. */
@@ -3860,7 +3980,7 @@ int main(int argc, char *argv[])
     uint32_t hash_frames = 0;
     int      hash_on_mode = 0;   /* --hash-on-mode: hash on Game_Mode transitions (pacing-invariant) */
 
-    /* --input-script PATH â€” load a .input scripting file (button
+    /* --input-script PATH Ã¢â¬â load a .input scripting file (button
      * timeline + RAM assertions + EXIT). See runner/input_script.h
      * for the format spec. Combined with --max-frames + --hash-frames,
      * makes the runner a one-shot regression-test driver. */
@@ -3874,7 +3994,7 @@ int main(int argc, char *argv[])
 
     /* --yield-log (or GENESIS_YIELD_LOG=1): write yield_log_native.log, one
      * line per WaitForVBla park (frame, cycle accumulator, V-int counter,
-     * V-int routine). A developer timing trace â€” off by default so release
+     * V-int routine). A developer timing trace Ã¢â¬â off by default so release
      * builds do not leave a header-only file beside every user's exe (games
      * whose WaitForVBla is not pattern-detected never write a line). */
     int yield_log = 0;
@@ -3949,7 +4069,7 @@ int main(int argc, char *argv[])
             snd_dump_frame = (uint32_t)atol(argv[++i]);   /* [SND-TRACE] */
         } else if (strcmp(argv[i], "--snd-dump-vint") == 0 && i + 1 < argc) {
             snd_dump_vint = (uint32_t)atol(argv[++i]);    /* [CHIP-TRACE] dump when
-                vint_runcount ($FFFE0C) hits N â€” the cross-backend sync key, so
+                vint_runcount ($FFFE0C) hits N Ã¢â¬â the cross-backend sync key, so
                 native & oracle dump at the SAME logical sound-driver state
                 (frame numbers misalign across backends). */
         } else if (strcmp(argv[i], "--psg-vol-div") == 0 && i + 1 < argc) {
@@ -4060,7 +4180,7 @@ int main(int argc, char *argv[])
     char settings_ini[600], rom_cfg_path[600];
     snprintf(settings_ini, sizeof settings_ini, "%s", exe_relative("settings.ini"));
     /* rom.cfg is per-game (keyed by short_name) so multiple game exes sharing one
-     * output directory â€” the Sonic3AndKnucklesRecomp repo's 3 modes â€” each
+     * output directory Ã¢â¬â the Sonic3AndKnucklesRecomp repo's 3 modes Ã¢â¬â each
      * remember their own last ROM. settings.ini stays shared (one set of
      * controls/video for the repo). */
     {
@@ -4238,7 +4358,7 @@ int main(int argc, char *argv[])
 #elif defined(__ANDROID__)
         /* No file-picker processes on Android. Boot the ROM cached in
          * rom-<short_name>.cfg when it still exists, else the first Genesis
-         * ROM (*.bin/*.md/*.gen/*.smd) in the app files dir (cwd â€” see
+         * ROM (*.bin/*.md/*.gen/*.smd) in the app files dir (cwd Ã¢â¬â see
          * init_exe_dir). */
         static char droid_rom[600];
         if (rom_cfg_read(rom_cfg_path, droid_rom, sizeof droid_rom)) {
@@ -4382,7 +4502,7 @@ int main(int argc, char *argv[])
 
     /* --- Load symbol table for crash reports ---
      * Look for `annotations_from_disasm.csv` adjacent to the ROM.
-     * Falls back silently if not present â€” crash reports will just
+     * Falls back silently if not present Ã¢â¬â crash reports will just
      * show raw $XXXXXX addresses without names. */
     {
         extern int crash_report_load_symbols(const char *);
@@ -4408,9 +4528,9 @@ int main(int argc, char *argv[])
     /* Local change: face buttons by position, as on an Xbox pad (SDL3's rule): a Nintendo controller's right-hand button is
      * button 1 like an Xbox pad's B, not button 0 for its printed A (SDL2's default). The controls and PortBox, which
      * binds by position, then agree, and a Switch Pro Controller plays the SNES layout it shares. */
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+    /* (SDL3: buttons are positional always; SDL2 needed SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS = "0") */
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS
-                 | SDL_INIT_GAMECONTROLLER) != 0) {
+                 | SDL_INIT_GAMEPAD) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
@@ -4422,7 +4542,7 @@ int main(int argc, char *argv[])
                                    ? g_game_spec.display_name : "Sega Genesis";
 
     /* Resolve the widescreen request (env: GENESIS_WIDESCREEN / _COLUMNS /
-     * _BARS) BEFORE sizing the window â€” ws_armed()/ws_canvas_w() below depend
+     * _BARS) BEFORE sizing the window Ã¢â¬â ws_armed()/ws_canvas_w() below depend
      * on it. Only reads env + the compile-time g_game_layout, so it is safe to
      * run this early. */
     widescreen_setup();
@@ -4466,7 +4586,7 @@ int main(int argc, char *argv[])
     /* Launcher tri-state: 1 = borderless (desktop resolution, letterboxed by
      * SDL_RenderSetLogicalSize), 2 = exclusive (real mode change). */
     if (!benchmark_frames && !capture_mode) {
-        if (g_app_config.fullscreen == 2)      win_flags |= SDL_WINDOW_FULLSCREEN;
+        if (g_app_config.fullscreen == 2)      win_flags |= SDLC_WINDOW_FULLSCREEN_EXCLUSIVE;   /* Local change: SDL3 */
         else if (g_app_config.fullscreen == 1) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     }
     win_flags |= genesis_android_fullscreen_flags(0);
@@ -4487,49 +4607,34 @@ int main(int argc, char *argv[])
     /* Texture scaling filter (settings.ini / launcher): nearest vs bilinear. */
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, g_app_config.linear_filter ? "1" : "0");
 
-#ifdef _WIN32
-    /* SDL's D3D9 copy presentation path produces uneven display intervals on
-     * high-refresh desktops. Prefer D3D11's flip path. Default priority keeps
-     * SDL_RENDER_DRIVER and existing hints authoritative; SDL falls back to
-     * another available driver if D3D11 cannot initialize. */
-    SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "direct3d11", SDL_HINT_DEFAULT);
-#endif
     s_hd_scale=genesis_hd_scale((unsigned)g_app_config.internal_scale);
     s_hd_requested=s_hd_scale>1||getenv("GENESIS_INTERNAL_SCALE")!=NULL;
 
-    /* PRESENTVSYNC aligns each present to the display's vblank, which kills
-     * the scroll tearing visible without it (notably on macOS/Metal). The
-     * manual frame pacer still bounds the rate, so on a 60/120 Hz display the
-     * two simply settle on whichever is slower. Fall back to no-vsync if the
-     * driver can't provide it. */
-    Uint32 renderer_flags = SDL_RENDERER_ACCELERATED;
-    if (!benchmark_frames && !runtime_uncapped && !capture_mode)
-        renderer_flags |= SDL_RENDERER_PRESENTVSYNC;
-    SDL_Renderer *renderer = genesis_hd_create_renderer(window,renderer_flags,s_hd_scale);
-    if (!renderer) {
-        renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
-    }
+    /* Local change (SDL3, 2026-12-24): the family rendering standard (C:\agent\SDL3_UPGRADE.md): Vulkan first,
+     * Direct3D 12 next, SDL's default pick last, each step logged (video/genesis_display.c); OpenGL only as the
+     * player's choice of a resolution scale above 1. Present on vblank (the manual frame pacer still bounds the
+     * rate) unless an uncapped, benchmark or capture run asks otherwise. */
+    genesis_display_configure_from_app();
+    SDL_Renderer *renderer = genesis_display_create_renderer(
+        window, !benchmark_frames && !runtime_uncapped && !capture_mode, s_hd_scale);
     if (!renderer) {
         fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError());
         return 1;
     }
-    /* Some SDL software drivers enable vsync independently of creation flags.
-     * An explicitly uncapped qualification must disable that driver pacing. */
-    if (benchmark_frames || runtime_uncapped)
-        (void)SDL_RenderSetVSync(renderer, 0);
     {
-        SDL_RendererInfo ri;
-        memset(&ri, 0, sizeof(ri));
-        SDL_GetRendererInfo(renderer, &ri);
-        snprintf(s_stage_renderer, sizeof s_stage_renderer, "%s", ri.name ? ri.name : "");
-        fprintf(stderr, "%s name=%s vsync=%d\n",
+        int vs = 0;
+        SDL_GetRenderVSync(renderer, &vs);
+        snprintf(s_stage_renderer, sizeof s_stage_renderer, "%s", genesis_display_backend());
+        perf_overlay_set_backend(genesis_display_backend());   /* (the card's GPU row) */
+        fprintf(stderr, "%s name=%s vsync=%d%s\n",
                 benchmark_frames ? "GENESISRECOMP_BENCHMARK_RENDERER" : "[VIDEO] renderer",
-                ri.name ? ri.name : "(unknown)",
-                (ri.flags & SDL_RENDERER_PRESENTVSYNC) != 0);
+                genesis_display_backend(), vs != 0,
+                genesis_display_shader_ready() ? " (display shader available)" : "");
     }
     update_render_logical_size(renderer);
     if (g_app_config.integer_scale) SDL_RenderSetIntegerScale(renderer, SDL_TRUE);   /* Local change */
     s_pm_window = window; s_pm_renderer = renderer;   /* Local change: ESC menu */
+    sdlc_event_renderer = renderer;   /* Local change (SDL3): mouse events in logical units, as SDL2 gave them */
 
     SDL_Texture *texture = SDL_CreateTexture(
         renderer,
@@ -4544,20 +4649,14 @@ int main(int argc, char *argv[])
     s_video_texture = &texture;
     GenesisHdGpu *hd_gpu=NULL;
     int hd_checked=0;
-    {
-        SDL_ScaleMode mode = SDL_ScaleModeNearest;
-        if (SDL_GetTextureScaleMode(texture, &mode) == 0)
-            s_frame_texture_filtered = mode != SDL_ScaleModeNearest;
-        else
-            s_frame_texture_filtered = 1;
-    }
+    frame_scale_apply(texture);   /* Local change (SDL3): Smooth picture, or linear under the shader */
     /* Created lazily at the exact peer-view dimensions. An isolated texture
      * prevents linear filtering from sampling across the stacked split edge. */
     SDL_Texture *peer_view_texture = NULL;
     int peer_view_texture_w = 0;
     int peer_view_texture_h = 0;
 
-    /* Output at PSG rate (~223721 Hz NTSC) â€” matches the reference mixer.
+    /* Output at PSG rate (~223721 Hz NTSC) Ã¢â¬â matches the reference mixer.
      * PSG never needs resampling; FM is upsampled to this rate. */
     if (!benchmark_frames && !capture_mode) {
         audio_set_output_rate(g_app_config.audio_freq);
@@ -4620,11 +4719,11 @@ int main(int argc, char *argv[])
     /* Battery-backed cartridge SRAM (Sonic 3 save slots): HardReset has run
      * SetUpExternalRAM, so size / non_volatile are now valid. Load the .srm
      * if one exists; a no-op for cartridges without battery save. */
-    /* (battery-SRAM init moved below glue_init â€” the own backend parses SRAM
+    /* (battery-SRAM init moved below glue_init Ã¢â¬â the own backend parses SRAM
      * geometry from g_rom, which glue_init populates.) */
 
     /* Step 2 / Hybrid: initialise glue (Step 2 also starts the game thread).
-     * The own backend has no clownmdemu instance â€” glue keeps s_emu NULL and
+     * The own backend has no clownmdemu instance Ã¢â¬â glue keeps s_emu NULL and
      * routes everything through g_machine. */
     glue_init(rom_raw, rom_raw_len);
     /* Include ordinary window closes and script exits, even when the detailed
@@ -4673,12 +4772,12 @@ int main(int argc, char *argv[])
     }
     free(rom_raw);   /* glue_init copied what it needs */
 
-    /* TCP debug server â€” only if debug.ini exists next to the exe.
+    /* TCP debug server Ã¢â¬â only if debug.ini exists next to the exe.
      * Port resolution (highest priority first):
      *   1. --port N                  command-line flag
      *   2. "port=N" in debug.ini     project-level config
      *   3. DEFAULT_DEBUG_PORT macro  compile-time default per build target
-     *      (4378 native, 4379 oracle â€” set in CMakeLists.txt) */
+     *      (4378 native, 4379 oracle Ã¢â¬â set in CMakeLists.txt) */
     static int s_debug_enabled    = 0;
     if (cmd_server_is_paused()) s_debug_enabled = 1;
     int    debug_port_from_ini    = 0;
@@ -4743,7 +4842,7 @@ int main(int argc, char *argv[])
 #endif
 
 #if SONIC_REVERSE_DEBUG
-    /* Always-on Tier 1 store ring â€” install before the first 68K
+    /* Always-on Tier 1 store ring Ã¢â¬â install before the first 68K
      * instruction so probes have full coverage from boot without any
      * arm-then-attach sequence. Per the global ring-buffer rule:
      * observation must not require timing or pre-arming. */
@@ -4762,7 +4861,7 @@ int main(int argc, char *argv[])
             else if (strcmp(chosen, "fiber") == 0)
                 g_pacing_mode = GLUE_PACING_FIBER_FULL;
             else
-                fprintf(stderr, "[pacing] unknown mode '%s' â€” using compiled default\n",
+                fprintf(stderr, "[pacing] unknown mode '%s' Ã¢â¬â using compiled default\n",
                         chosen);
         }
         fprintf(stderr, "[pacing] mode=%s\n",
@@ -4884,14 +4983,14 @@ session_begin:;
         sc = genesis_netplay_session_config();
         /* Apply the settled session configuration (the host's, online). */
         if (game_video_has_viewport(g_game_spec.video) && !g_game_spec.video->configure(sc->video[0] ? sc->video : "off")) {
-            fprintf(stderr, "genesis_netplay: cannot run the host's custom-video mode (%s) â€” refusing\n",
+            fprintf(stderr, "genesis_netplay: cannot run the host's custom-video mode (%s) Ã¢â¬â refusing\n",
                     sc->video);
             return 1;
         }
         s_ws_user_on = sc->ws_on;
         if (sc->ws_on && sc->ws_cells) s_ws_user_cells = sc->ws_cells;
         if (g_game_spec.netplay_config_adopt && g_game_spec.netplay_config_adopt(sc->game) != 0) {
-            fprintf(stderr, "genesis_netplay: cannot run the host's configuration (%s) â€” refusing\n",
+            fprintf(stderr, "genesis_netplay: cannot run the host's configuration (%s) Ã¢â¬â refusing\n",
                     sc->game);
             return 1;
         }
@@ -5043,33 +5142,33 @@ session_begin:;
 #if RECOMP_LAUNCHER
             if (recomp_runtime_ui_is_open(s_runtime_ui.ui))
                 (void)gamepad_consume_quickload();
-            if (ev.type == SDL_KEYDOWN && (ev.key.keysym.sym == SDLK_ESCAPE || ev.key.keysym.sym == SDLK_AC_BACK) && !recomp_runtime_ui_is_open(s_runtime_ui.ui)) {
+            if (ev.type == SDL_KEYDOWN && (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_AC_BACK) && !recomp_runtime_ui_is_open(s_runtime_ui.ui)) {
                 cancel_load_hold();
                 recomp_runtime_ui_open(s_runtime_ui.ui); continue;
             }
             if (recomp_runtime_ui_is_open(s_runtime_ui.ui) && (ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP)) {
-                int k = runtime_ui_key(ev.key.keysym.sym); if (k >= 0) recomp_runtime_ui_handle_input(s_runtime_ui.ui, k, ev.type == SDL_KEYDOWN, ev.key.repeat);
+                int k = runtime_ui_key(ev.key.key); if (k >= 0) recomp_runtime_ui_handle_input(s_runtime_ui.ui, k, ev.type == SDL_KEYDOWN, ev.key.repeat);
                 continue;
             }
 #endif
             if (ev.type == SDL_QUIT) { running = 0; window_close_requested = 1; break; }
             if (ev.type == SDL_KEYDOWN) {
                 /* Local change: STATE BROWSER / REWIND keys (Controls; F7 / F8). */
-                if (!ev.key.repeat && !(ev.key.keysym.mod & (KMOD_SHIFT | KMOD_CTRL)) &&
+                if (!ev.key.repeat && !(ev.key.mod & (KMOD_SHIFT | KMOD_CTRL)) &&
                     g_input_map.shortcuts.states_key > 0 &&
-                    (int)ev.key.keysym.scancode == g_input_map.shortcuts.states_key) {
+                    (int)ev.key.scancode == g_input_map.shortcuts.states_key) {
                     overlay_request = 2; continue;
                 }
-                if (!ev.key.repeat && !(ev.key.keysym.mod & (KMOD_SHIFT | KMOD_CTRL)) &&
+                if (!ev.key.repeat && !(ev.key.mod & (KMOD_SHIFT | KMOD_CTRL)) &&
                     g_input_map.shortcuts.rewind_key > 0 &&
-                    (int)ev.key.keysym.scancode == g_input_map.shortcuts.rewind_key) {
+                    (int)ev.key.scancode == g_input_map.shortcuts.rewind_key) {
                     overlay_request = 1; continue;
                 }
 #if !RECOMP_LAUNCHER
                 /* Local change: ESC opens the in-game menu (pause_menu.c)
                  * instead of quitting; Quit game is in the menu. Online the
                  * menu would stall the peers, so ESC still quits there. */
-                if ((int)ev.key.keysym.scancode == g_input_map.shortcuts.menu_key) {   /* OPEN MENU key */
+                if ((int)ev.key.scancode == g_input_map.shortcuts.menu_key) {   /* OPEN MENU key */
                     if (!ev.key.repeat && !pm_netplay()) { pause_request = 1; continue; }
                     if (pm_netplay()) { running = 0; window_close_requested = 1; break; }
                     continue;
@@ -5078,15 +5177,15 @@ session_begin:;
 
                 /* Fullscreen toggle: F11, Alt+Enter, or Cmd/Ctrl+F.
                  * FULLSCREEN_DESKTOP keeps the desktop resolution and lets
-                 * SDL_RenderSetLogicalSize letterbox the 320Ã—224 image. */
+                 * SDL_RenderSetLogicalSize letterbox the 320Ãâ224 image. */
                 {
-                    SDL_Keymod mod = ev.key.keysym.mod;
-                    int alt_enter = (ev.key.keysym.sym == SDLK_RETURN) &&
+                    SDL_Keymod mod = ev.key.mod;
+                    int alt_enter = (ev.key.key == SDLK_RETURN) &&
                                     (mod & KMOD_ALT);
-                    int cmd_f = (ev.key.keysym.sym == SDLK_f) &&
+                    int cmd_f = (ev.key.key == SDLK_F) &&
                                 (mod & (KMOD_GUI | KMOD_CTRL));
                     int fs_key = g_input_map.shortcuts.fs_key > 0 &&   /* Local change: FULLSCREEN key */
-                                 (int)ev.key.keysym.scancode == g_input_map.shortcuts.fs_key;
+                                 (int)ev.key.scancode == g_input_map.shortcuts.fs_key;
                     if (!ev.key.repeat && (fs_key || alt_enter || cmd_f)) {
                         /* Toggle between windowed and the CONFIGURED fullscreen
                          * mode (2 = exclusive, otherwise borderless-desktop) so
@@ -5096,7 +5195,7 @@ session_begin:;
                         Uint32 is_fs = SDL_GetWindowFlags(window) &
                                        SDL_WINDOW_FULLSCREEN_DESKTOP;
                         Uint32 want = (g_app_config.fullscreen == 2)
-                                          ? SDL_WINDOW_FULLSCREEN
+                                          ? SDLC_WINDOW_FULLSCREEN_EXCLUSIVE   /* Local change: SDL3 */
                                           : SDL_WINDOW_FULLSCREEN_DESKTOP;
                         SDL_SetWindowFullscreen(window, genesis_android_fullscreen_flags(is_fs ? 0 : want));
                         update_render_logical_size(renderer);
@@ -5107,10 +5206,10 @@ session_begin:;
                 /* Local change: the SAVE STATE / LOAD STATE keys bound in the
                  * pause menu use its STATE SLOT. Saving is immediate; loading
                  * is a 1.5 second hold, like F1-F9 and the controller. */
-                if (!ev.key.repeat && ev.key.keysym.scancode != SDL_SCANCODE_UNKNOWN &&
-                    ((int)ev.key.keysym.scancode == g_input_map.shortcuts.save_key ||
-                     (int)ev.key.keysym.scancode == g_input_map.shortcuts.load_key)) {
-                    int is_save = (int)ev.key.keysym.scancode == g_input_map.shortcuts.save_key;
+                if (!ev.key.repeat && ev.key.scancode != SDL_SCANCODE_UNKNOWN &&
+                    ((int)ev.key.scancode == g_input_map.shortcuts.save_key ||
+                     (int)ev.key.scancode == g_input_map.shortcuts.load_key)) {
+                    int is_save = (int)ev.key.scancode == g_input_map.shortcuts.save_key;
                     char slot_name[48];
                     snprintf(slot_name, sizeof(slot_name), "native_save_%d.bin", g_app_config.state_slot);
                     if (pm_netplay() || input_gameplay_blocked()) {
@@ -5122,7 +5221,7 @@ session_begin:;
                                (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
                         genesis_load_hold_begin(&s_load_hold, GENESIS_LOAD_HOLD_KEYBOARD,
                                                 g_app_config.state_slot, SDL_GetTicks64());
-                        s_load_key = ev.key.keysym.sym;
+                        s_load_key = ev.key.key;
                     }
                     continue;
                 }
@@ -5131,10 +5230,10 @@ session_begin:;
                  * Unmodified F7/F8 above retain their browser shortcuts. */
                 {
                     int slot = -1;
-                    if (ev.key.keysym.sym >= SDLK_F1 && ev.key.keysym.sym <= SDLK_F9)
-                        slot = ev.key.keysym.sym - SDLK_F1 + 1;
+                    if (ev.key.key >= SDLK_F1 && ev.key.key <= SDLK_F9)
+                        slot = ev.key.key - SDLK_F1 + 1;
                     if (slot >= 1 && slot <= 9) {
-                        int is_save = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+                        int is_save = (ev.key.mod & KMOD_SHIFT) != 0;
                         char slot_name[48];
                         snprintf(slot_name, sizeof(slot_name), "native_save_%d.bin", slot);
 #if GENESIS_HAS_RECOMP_NET
@@ -5153,7 +5252,7 @@ session_begin:;
                                  (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
                             genesis_load_hold_begin(&s_load_hold, GENESIS_LOAD_HOLD_KEYBOARD,
                                                     slot, SDL_GetTicks64());
-                            s_load_key = ev.key.keysym.sym;
+                            s_load_key = ev.key.key;
                         }
                     }
                 }
@@ -5161,14 +5260,33 @@ session_begin:;
                  * the [CHIP-TRACE] FM/PSG register-write stream, coincidentally
                  * so the two snapshots line up for native-vs-oracle A/B. */
                 /* Local change: F10 switches the performance overlay. */
-                if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat) {
+                if (ev.key.key == SDLK_F10 && !ev.key.repeat) {
                     g_app_config.perf_overlay = !g_app_config.perf_overlay;
-                    fprintf(stderr, "[perf] overlay %s\n", g_app_config.perf_overlay ? "on" : "off");
+                    runner_notice(g_app_config.perf_overlay ? "Performance overlay on" : "Performance overlay off");
                     if (!app_config_save(exe_relative("settings.ini")))
                         fprintf(stderr, "[NOTE] Could not save runtime settings.ini\n");
                 }
-                if (ev.key.keysym.sym == SDLK_F12 && !ev.key.repeat) {
-                    if (ev.key.keysym.mod & KMOD_CTRL) {
+                /* Local change (2026-12-24, RUNNER_MENUS.md section 10): Ctrl + an arrow moves the performance
+                 * overlay toward that side, keeping its other edge (bit 0 right, bit 1 bottom); off when a player has
+                 * bound Ctrl to a game control. input_map_key_mask keeps the held arrows from the game meanwhile. */
+                if ((ev.key.mod & KMOD_CTRL) && !ev.key.repeat && !input_map_ctrl_bound() &&
+                    (ev.key.key == SDLK_LEFT || ev.key.key == SDLK_RIGHT ||
+                     ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN)) {
+                    static const char *const corner_names[4] = {"top left", "top right", "bottom left", "bottom right"};
+                    int c = g_app_config.perf_overlay_position & 3;
+                    if (ev.key.key == SDLK_LEFT) c &= ~1;
+                    else if (ev.key.key == SDLK_RIGHT) c |= 1;
+                    else if (ev.key.key == SDLK_UP) c &= ~2;
+                    else c |= 2;
+                    g_app_config.perf_overlay_position = c;
+                    char text[64];
+                    snprintf(text, sizeof text, "Performance overlay: %s", corner_names[c]);
+                    runner_notice(text);
+                    if (!app_config_save(exe_relative("settings.ini")))
+                        fprintf(stderr, "[NOTE] Could not save runtime settings.ini\n");
+                }
+                if (ev.key.key == SDLK_F12 && !ev.key.repeat) {
+                    if (ev.key.mod & KMOD_CTRL) {
                         /* chip_ring = shared stream (both builds); snd_ring = own only. */
                         { extern void chip_trace_dump(const char *path); chip_trace_dump("chip_ring.txt"); }
                         { extern void snd_trace_dump(const char *path); snd_trace_dump("snd_ring.txt"); }
@@ -5210,7 +5328,7 @@ session_begin:;
                     if ((press & 2u) && !overlay_request && !input_gameplay_blocked()) overlay_request = 2;
                     if (press & 4u) {
                         Uint32 is_fs = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-                        Uint32 want = (g_app_config.fullscreen == 2) ? SDL_WINDOW_FULLSCREEN
+                        Uint32 want = (g_app_config.fullscreen == 2) ? SDLC_WINDOW_FULLSCREEN_EXCLUSIVE   /* Local change: SDL3 */
                                                                      : SDL_WINDOW_FULLSCREEN_DESKTOP;
                         SDL_SetWindowFullscreen(window, genesis_android_fullscreen_flags(is_fs ? 0 : want));
                         update_render_logical_size(renderer);
@@ -5346,7 +5464,7 @@ session_begin:;
             /* The rollback driver's coordinated stop (SIGUSR1 in harnesses)
              * finished: leave. */
             if (genesis_netplay_quiesced()) {
-                fprintf(stderr, "genesis_netplay: coordinated stop complete â€” leaving the match\n");
+                fprintf(stderr, "genesis_netplay: coordinated stop complete Ã¢â¬â leaving the match\n");
                 s_netplay_match_over = 1;
                 running = 0;
                 gstage_leave(net_stage);
@@ -5359,12 +5477,12 @@ session_begin:;
              * driver drains it must keep polling on a dead session. */
             if (!genesis_netplay_rollback_active() || !genesis_netplay_draining())
                 if (genesis_netplay_peer_disconnected(3000)) {
-                    fprintf(stderr, "genesis_netplay: peer gone â€” ending the match\n");
+                    fprintf(stderr, "genesis_netplay: peer gone Ã¢â¬â ending the match\n");
                     genesis_netplay_request_return_to_lobby();
                 }
             if (genesis_netplay_return_to_lobby_requested()) {
                 const char *why = genesis_netplay_refusal();
-                fprintf(stderr, "genesis_netplay: match over (%s) â€” return to lobby\n",
+                fprintf(stderr, "genesis_netplay: match over (%s) Ã¢â¬â return to lobby\n",
                         why ? why : "peer left or local request");
                 s_netplay_match_over = 1;
                 running = 0;
@@ -5453,7 +5571,7 @@ session_begin:;
           FRAME_PHASE(7);
 #ifdef GENESIS_COSIM
           /* Differential co-sim FRAME checkpoint. Own-backend: master_cycle is the
-           * ruler. Oracle (pairing #2): no g_machine â€” use the wall-frame number
+           * ruler. Oracle (pairing #2): no g_machine Ã¢â¬â use the wall-frame number
            * (both backends run one frame per checkpoint; the chain folds the
            * ordinal, so the clock value is report-only). */
           cosim_frame_checkpoint(g_machine.master_cycle);
@@ -5528,7 +5646,7 @@ session_begin:;
          * both always-on rings once at frame N (no F12 needed for agent-driven
          * captures). Strip with the rest of the [SND-TRACE] diagnostics. */
         if (snd_dump_frame && frame_num == snd_dump_frame) {
-            /* chip_ring is the SHARED dev-only stream (chip_trace.c) â€” both the
+            /* chip_ring is the SHARED dev-only stream (chip_trace.c) Ã¢â¬â both the
              * own backend and the oracle capture it, so dump in BOTH builds for
              * the native-vs-oracle stream diff. */
             { extern void chip_trace_dump(const char *path); chip_trace_dump("chip_ring.txt"); }
@@ -5539,7 +5657,7 @@ session_begin:;
 
         /* [CHIP-TRACE] vint-triggered dump: fire once when vint_runcount reaches
          * the target. vint ($FFFE0C, big-endian longword) is the cross-backend
-         * sync key â€” both builds reach a given vint at the SAME logical sound
+         * sync key Ã¢â¬â both builds reach a given vint at the SAME logical sound
          * state (unlike wall frame, which misaligns across native/oracle). */
         if (snd_dump_vint && !snd_dump_done) {
             uint32_t vint = g_game_layout.vint_runcount_addr
@@ -5607,7 +5725,7 @@ session_begin:;
             if (audio_wav_active()) audio_wav_stop();
         }
         /* audio_flush is normally gated off in turbo (no SDL playback), but
-         * WAV capture lives inside audio_flush â€” keep flushing while a WAV
+         * WAV capture lives inside audio_flush Ã¢â¬â keep flushing while a WAV
          * is being recorded so --wav works with --turbo for headless
          * paired captures. */
         { extern int audio_wav_active(void);
@@ -5622,7 +5740,7 @@ session_begin:;
           } }
 
         FRAME_PHASE(4);
-        /* Audio queue drift monitor â€” log every 300 frames (~5 seconds) */
+        /* Audio queue drift monitor Ã¢â¬â log every 300 frames (~5 seconds) */
         if (s_debug_enabled && !turbo && (frame_num % 300) == 0 && frame_num > 0) {
             Uint32 qb = audio_queued_bytes();
             Uint32 one_frame_bytes = (Uint32)(s_psg_count * 2 * sizeof(int16_t));
@@ -5637,7 +5755,7 @@ session_begin:;
         if (g_game_spec.state_size) host_state_tick();
 
         /* Tick the input script (if loaded). RAM read helpers route
-         * through clownmdemu's main RAM via emu_read8/16 â€” same
+         * through clownmdemu's main RAM via emu_read8/16 Ã¢â¬â same
          * accessors the cmd_server uses. Auto-exit if the script
          * ran an EXIT directive. */
         if (input_script_active()) {
@@ -5694,7 +5812,7 @@ session_begin:;
          * every `hash_frames` frames when --hash-frames is set so CI /
          * golden-image comparison can detect rendering regressions
          * without a human watching the screen. NOTE: fixed-frame sampling is
-         * drift-fragile â€” any timing change slides content past the sample
+         * drift-fragile Ã¢â¬â any timing change slides content past the sample
          * points (see GENESIS_ACCURACY_BURNDOWN.md item 8). Prefer
          * --hash-on-mode for a pacing-invariant regression guard. */
         if (hash_frames > 0 && (frame_num % hash_frames) == 0) {
@@ -5735,7 +5853,7 @@ session_begin:;
 
         FRAME_PHASE(5);
         /* Upload framebuffer to GPU texture. When a present-time color model
-         * is enabled, transform a COPY into s_present_buf and upload that â€”
+         * is enabled, transform a COPY into s_present_buf and upload that Ã¢â¬â
          * s_framebuf (the verified/hashed raw VDP output) is never modified. */
         if (!benchmark_frames) {
         const GenesisStage present_stage = gstage_enter(GSTAGE_PRESENT);
@@ -5777,6 +5895,10 @@ session_begin:;
                 present_src = s_present_buf;
             }
         }
+        /* Local change (SDL3, 2026-12-24): Shader settings > Softness and Persistence on a copy of the picture
+         * (genesis_display.c); never with the launcher's UI drawn into s_present_buf below. */
+        if (!ui_open)
+            present_src = genesis_display_effects(present_src, s_screen_width, s_screen_height, s_frame_stride);
 #if RECOMP_LAUNCHER
         int ui_width=s_screen_width;
         if (ui_open && s_screen_width==256) {
@@ -5931,7 +6053,7 @@ session_begin:;
                 }
                 SDL_Rect active={0,0,s_screen_width,s_screen_height};
                 SDL_UpdateTexture(texture,&active,pixels,s_frame_stride*(int)sizeof(uint32_t));
-                SDL_RenderClear(renderer);SDL_RenderCopy(renderer,texture,&src,NULL);
+                SDL_RenderClear(renderer);draw_game_picture(renderer,texture,&src);   /* Local change: SDL3 display shader */
                 now=SDL_GetPerformanceCounter();
                 if(now<at){const GenesisStage s=gstage_enter(GSTAGE_PACER);genesis_host_wait_until(at,perf_frequency);gstage_leave(s);
                     pacer_wait_ticks+=SDL_GetPerformanceCounter()-now;}
@@ -5962,7 +6084,7 @@ session_begin:;
             SDL_RenderClear(renderer);
             if(base_upload_pending)
                 SDL_UpdateTexture(texture,base_upload_rect,present_src,s_frame_stride*(int)sizeof(uint32_t));
-            SDL_RenderCopy(renderer,frame_texture,&src,NULL);
+            draw_game_picture(renderer,frame_texture,&src);   /* Local change: SDL3 display shader */
             Uint64 now=SDL_GetPerformanceCounter();
             if(!turbo && !runtime_uncapped && now<guest_deadline) {
                 const GenesisStage s = gstage_enter(GSTAGE_PACER);
@@ -6007,7 +6129,7 @@ session_begin:;
          * undefined, so it is drawn again). */
         for(int extra=1;extra<vsync_lock;++extra) {
             SDL_RenderClear(renderer);
-            SDL_RenderCopy(renderer,frame_texture,&src,NULL);
+            draw_game_picture(renderer,frame_texture,&src);   /* Local change: SDL3 display shader */
             draw_load_hold(renderer);
             perf_overlay_render(renderer,0);
             draw_notice(renderer);
@@ -6242,7 +6364,7 @@ session_begin:;
         } else {
             fprintf(cf, "# executed-PC coverage from the Tier-3 interpreter "
                         "(m68k_interp). One word-aligned address per line.\n");
-            fprintf(cf, "# lle_build=%d â€” in the named LLE build this is the\n"
+            fprintf(cf, "# lle_build=%d Ã¢â¬â in the named LLE build this is the\n"
                         "# complete set for the run; otherwise it is floor capsules only.\n",
                     _cov_forced);
             long n = m68k_interp_cov_dump(cf);
@@ -6292,7 +6414,8 @@ session_begin:;
     if (s_framebuf != s_native_storage) free(s_framebuf);
     if (s_present_buf != s_present_storage) free(s_present_buf);
     gamepad_shutdown();
-    SDL_DestroyRenderer(renderer);
+    sdlc_event_renderer = NULL;
+    genesis_display_destroy(renderer);   /* Local change (SDL3): the renderer and its GPU device */
     SDL_DestroyWindow(window);
     genesis_replay_shutdown();
     SDL_Quit();

@@ -588,7 +588,7 @@ def common_notices(stage: Path, roots: dict) -> None:
         'superzazu-z80': 'runner/external/superzazu/LICENSE',
         'clowncommon': 'runner/external/clowncommon/LICENCE.txt',
         'minicoro': 'runner/external/minicoro/LICENSE',
-        'SDL2': 'external/SDL2/LICENSE.txt',
+        'SDL3': 'tools/release/licenses/SDL3.txt',   # Local change: the runner is SDL3 (2026-12-24)
         'recomp-net': 'external/recomp-net/LICENSE',
         'rbengine': 'external/rbengine/LICENSE',
         'm68k-recomp-core': 'external/m68k-recomp-core/LICENSE',

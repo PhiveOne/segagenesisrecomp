@@ -6,7 +6,7 @@
     For every game directory inside the given ports folder:
       1. Finds the Release folder that contains a *Port.exe file (checks
          both "<game>\Release" and "<game>\b\Release").
-      2. Moves board.pack, SDL2.dll, libwinpthread-1.dll and every
+      2. Moves board.pack, rom.bin, SDL3.dll, the MinGW runtime DLLs and every
          *Port.exe file up into the game directory itself (overwriting
          anything already there).
       3. Deletes everything else in the game directory, leaving only those
@@ -33,7 +33,8 @@ param(
     [string]$PortsDir
 )
 
-$KeepFiles = @('board.pack', 'SDL2.dll', 'libwinpthread-1.dll')
+# Local change (SDL3, 2026-12-24): SDL3.dll and the MinGW runtime DLLs; rom.bin, the Genesis port's cartridge
+$KeepFiles = @('board.pack', 'rom.bin', 'SDL3.dll', 'libwinpthread-1.dll', 'libgcc_s_seh-1.dll', 'libstdc++-6.dll')
 # Wildcard for the port executable: matches CPS2Port.exe, FooPort.exe, etc.
 $ExePattern = '*Port.exe'
 # Folder kept in the game directory instead of moved up: the port's .titlescreen
@@ -75,8 +76,7 @@ foreach ($game in $gameDirs) {
     foreach ($name in $moveNames) {
         $src = Join-Path $releaseDir $name
         if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
-            Write-Warning "'$($game.Name)': $name not found in $releaseDir."
-            continue
+            continue   # not every build ships every one of these files
         }
         $dst = Join-Path $gamePath $name
         if ($PSCmdlet.ShouldProcess("$src -> $dst", 'Move')) {

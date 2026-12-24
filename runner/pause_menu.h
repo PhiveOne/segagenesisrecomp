@@ -42,6 +42,10 @@ typedef enum PauseMenuId {
     PM_RAPID_LAST = PM_RAPID_FIRST + 5,    /* A, B, C, X, Y, Z (this order) */
     PM_FRAME_PACING,                       /* Local change: Graphics, VRR / VSYNC / TIMER */
     PM_PERF_OVERLAY, PM_PERF_POSITION,     /* Local change: the performance overlay (F10) */
+    PM_SHADER,                             /* Local change (SDL3): Graphics > Shader, and */
+    PM_SHADER_SCANLINE, PM_SHADER_MASK,    /* the Shader settings page (genesis_display.c) */
+    PM_SHADER_GRID, PM_SHADER_VIGNETTE, PM_SHADER_BRIGHTNESS, PM_SHADER_SATURATION,
+    PM_SOFTNESS, PM_PERSISTENCE,
     PM_ID_COUNT
 } PauseMenuId;
 

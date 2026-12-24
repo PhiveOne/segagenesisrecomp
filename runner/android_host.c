@@ -3,7 +3,7 @@
 #include <jni.h>
 #include <stdio.h>
 #include <string.h>
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 int genesis_android_import(const char *const *args,size_t count,char *error,size_t capacity)
 {
     JNIEnv *env=(JNIEnv *)SDL_AndroidGetJNIEnv();

@@ -60,7 +60,7 @@ def main():
     ap.add_argument("--notices", required=True, help="THIRD-PARTY-LICENSES.md")
     ap.add_argument("--readme", required=True, help="README for the zip")
     ap.add_argument("--extra", nargs="*", default=[],
-                    help="additional allowlisted files (e.g. SDL2.dll)")
+                    help="additional allowlisted files (e.g. SDL3.dll)")
     ap.add_argument("--asset-dir", nargs="*", default=[],
                     help="directories staged recursively into the zip preserving "
                          "their top folder name (e.g. build/Release/assets -> "

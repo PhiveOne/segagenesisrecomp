@@ -242,14 +242,19 @@ software such as BetterJoy runs at 14 and would otherwise push the game off its
 core while the pad is in use. Fast forward uses the normal priority.
 
 **F10** or **GRAPHICS > PERFORMANCE OVERLAY** (`perf_overlay`) shows a card
-in the corner set by **OVERLAY POSITION** (`perf_overlay_position`: 0 top
-left, 1 top right, 2 bottom left, 3 bottom right). It shows:
+in the corner set by **OVERLAY CORNER** (`perf_overlay_position`: 0 top
+left, 1 top right, 2 bottom left, 3 bottom right). **Ctrl + an arrow key**
+moves it toward that side during play (Ctrl+Left, Right, Up, Down; any corner
+is one or two presses away) and saves the corner; while Ctrl is held the
+arrows do not steer player 1. The hotkey is off when a player has bound Ctrl
+to a game control. It shows:
 
 - FPS and frame time
 - the 1% and 0.1% lows and hitches per minute, over the last 3600 frames
 - game speed
 - milliseconds of sound buffered (and how often it ran dry)
 - the pacing mode
+- the GPU backend in use (`vulkan`, `direct3d12`, ...)
 - a graph of the last 300 frame times (0-50 ms, lines at 16.7 and 33.3 ms)
 - a log-scale histogram of the last minute
 
@@ -260,6 +265,18 @@ shown, each hitch is written to `console.log` with that frame's stages, for
 example `[perf] hitch: 31.8 ms at frame 1773 (events 1.6, emulate 0.4, audio
 0.0, host 0.0, wait 12.0, present 17.7) sound 34 ms buffered`. A summary line
 is written at exit.
+
+**Rendering (SDL3).** The runner is built on SDL3 and renders through Vulkan
+first, Direct3D 12 next and SDL's default renderer last, never failing to start
+over a missing graphics API; the log names each step (`[VIDEO] ...`).
+**GRAPHICS > SHADER** (`shader`: Off, Sharp, CRT, Smooth, LCD, Mono, CRT mask)
+draws the picture through pcenginerecomp's display shader, and **GRAPHICS >
+SHADER SETTINGS** sets its scanlines, mask, grid, vignette, brightness and
+saturation and the picture's softness and persistence (`shader_scanline`,
+`shader_mask`, `shader_grid`, `shader_vignette`, `shader_brightness`,
+`shader_saturation`, `softness`, `persistence`). The shader needs Vulkan or
+Direct3D 12. A **RESOLUTION SCALE** above Native is the player's choice of
+OpenGL, which the internal-resolution path needs; it has no shader.
 
 **F12** saves the current picture as the port's title screen: a PNG in a
 `.titlescreen` folder inside the port's own folder, named after that folder.
@@ -342,8 +359,9 @@ Genesis CLI and `game.toml` workflow above describe cartridge integration.
 The cartridge runner builds and runs natively on **Windows (MinGW)**, **macOS (Apple
 Silicon & Intel)**, and **Linux**. The cooperative game-fiber scheduler is
 backed by the shared minicoro assembly context switch via
-`runner/fiber_compat.{h,c}`; SDL2 handles windowing, rendering, audio, and
-`SDL_GameController` gamepads on all platforms. See the
+`runner/fiber_compat.{h,c}`; SDL3 handles windowing, rendering, audio, and
+gamepads (this fork, 2026-12-24; the runner reaches it through
+`runner/sdl_compat3.h`). See the
 [SonicTheHedgehogRecomp](https://github.com/mstan/SonicTheHedgehogRecomp)
 README for per-platform build steps. Android packaging and runtime support
 are shared by the engine; see [Android builds](docs/ANDROID.md).

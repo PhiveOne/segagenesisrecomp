@@ -5,15 +5,16 @@ coverage outside the normal ROM-independent CTest set.
 
 ## SDL Texture Rectangle Upload
 
-Run from the engine checkout with MinGW-w64, SDL2 development files and
-pkg-config on PATH:
+Run from the engine checkout with MinGW-w64, SDL3 development files (the
+`.local/sdl3` prefix: set `PKG_CONFIG_PATH` to its `lib/pkgconfig`) and
+pkg-config on PATH (Local change: SDL3, 2026-12-24):
 
 ```powershell
 New-Item -ItemType Directory -Path 'build/runtime-validation' -ErrorAction SilentlyContinue | Out-Null
 $compiler = (Get-Command gcc).Source
-$sdlFlags = ((pkg-config --cflags --libs sdl2) -split '\s+')
+$sdlFlags = ((pkg-config --cflags --libs sdl3) -split '\s+')
 & $compiler -std=c11 -O2 -Wall -Wextra -Werror `
-  'tests/runtime/sdl_texture_rect_test.c' @sdlFlags `
+  -I 'runner' 'tests/runtime/sdl_texture_rect_test.c' @sdlFlags `
   -o 'build/runtime-validation/sdl_texture_rect_test.exe'
 & './build/runtime-validation/sdl_texture_rect_test.exe'
 ```

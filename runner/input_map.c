@@ -4,7 +4,7 @@
 #include "input_map.h"
 #include "gamepad.h"
 
-#include <SDL2/SDL.h>
+#include "sdl_compat3.h" /* Local change: SDL3 */
 #include <string.h>
 
 InputMap g_input_map;
@@ -105,16 +105,34 @@ void input_map_init_defaults(void)
     }
 }
 
+/* Local change (2026-12-24, RUNNER_MENUS.md section 10): Ctrl + an arrow moves the performance overlay. The hotkey
+ * is off when any player has bound Ctrl to a game control (that control wins). */
+int input_map_ctrl_bound(void)
+{
+    for (int p = 0; p < INPUT_MAX_PLAYERS; p++)
+        for (int b = 0; b < GB_COUNT; b++) {
+            const int sc = g_input_map.p[p].key[b];
+            if (sc == SDL_SCANCODE_LCTRL || sc == SDL_SCANCODE_RCTRL) return 1;
+        }
+    return 0;
+}
+static int is_arrow(int sc)
+{
+    return sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_RIGHT || sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN;
+}
+
 uint16_t input_map_key_mask(int player)
 {
     if (player < 0 || player >= INPUT_MAX_PLAYERS) return 0;
     const Uint8 *ks = SDL_GetKeyboardState(NULL);
     if (!ks) return 0;
     const PlayerInput *pi = &g_input_map.p[player];
+    /* Local change: while Ctrl is down and the overlay hotkey is live, held arrows move the card, not player 1 */
+    const int moving = (ks[SDL_SCANCODE_LCTRL] || ks[SDL_SCANCODE_RCTRL]) && !input_map_ctrl_bound();
     uint16_t m = 0;
     for (int b = 0; b < GB_COUNT; b++) {
         int sc = pi->key[b];
-        if (sc > 0 && sc < SDL_NUM_SCANCODES && ks[sc])
+        if (sc > 0 && sc < SDL_NUM_SCANCODES && ks[sc] && !(moving && is_arrow(sc)))
             m |= k_btn_bit[b];
     }
     return m;
