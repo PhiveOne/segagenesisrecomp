@@ -77,3 +77,6 @@ tools/synth_replay/config.log
 BACKUP_PROJECT.bat
 BUILD_PORTS.bat
 UPDATE_RUNNERS.bat
+
+# Port cleanup helper.
+Clean-Ports.ps1
