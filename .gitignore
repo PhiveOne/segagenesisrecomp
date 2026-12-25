@@ -72,3 +72,8 @@ tools/synth_replay/config.log
 
 # Drag-and-drop ports, ROM copies, generated C and test output (private).
 .local/
+
+# Helper batch scripts.
+BACKUP_PROJECT.bat
+BUILD_PORTS.bat
+UPDATE_RUNNERS.bat
