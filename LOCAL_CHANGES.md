@@ -1832,3 +1832,20 @@ and jumps to it: 18 identical, Sonic 3 identical on two repeat runs. Ecco: The T
 old build stayed black after START on the title, where the new one goes on into play like the LLE build. That is the
 JMP (An) change: the game has the same longjmp code, but the runs never reached it. Both Ecco ports are rebuilt.
 Both changes need the recompiler: other ports pick them up when rebuilt, not by a runner update alone.
+
+## Fixed: Ecco: The Tides of Time froze in the ring stage; interrupt handlers that hold the program at BRA * (2026-12-26)
+
+Local change (owner report: freezes on entering a teleport ring). The 3D stage waits for a scanline inside a `BRA *`: one
+H-int handler returns there instead of to the interrupted program, and the next one returns to the program. All in
+`runner/glue.c`:
+
+- **Handlers in work RAM** (`irq_ram_handler_returned`): their RTE now takes SR and PC from the frame the delivery wrote,
+  as a generated RTE does. It only counted as a plain return, so a return address the handler had changed was lost.
+- **Return to a BRA *** (`irq_spin_step`): the main program is held with the registers the handler left. The interrupts
+  that follow are delivered to the `BRA *`, until a handler returns to the address the first one found in its frame; the
+  interrupted native code then goes on where it was. A return anywhere else restarts the main program there, as before.
+  The state is part of the scheduler snapshot (rewind).
+
+Checked with old and new builds of 20 games (15 screenshots each), 14 of them running work-RAM code: 19 identical; Sonic 3
+differed in one shot, and three repeat runs of each build matched. The Tides of Time port is rebuilt.
+The change is in the runner; other ports pick it up when rebuilt.

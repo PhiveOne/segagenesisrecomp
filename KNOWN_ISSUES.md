@@ -31,6 +31,25 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 - **Shader note:** the game picture is a sub-rectangle of a 512x480 texture, so the shader's vignette is centred on
   the texture rather than the picture (the other effects work per texel and are unaffected).
 
+### Ecco: The Tides of Time (USA): freeze and corrupt tiles in the 3D ring stage — fixed (2026-12-26), owner playtest pending
+
+- **Symptom:** in the stage behind a teleport ring (rings to swim through, seen from behind Ecco), the picture filled
+  with wrong tiles at the first ring and the game stopped.
+- **Cause:** the stage's H-int handler runs from work RAM and splits the picture with two interrupts. The first keeps A0
+  and the return address from its frame, and returns to a `BRA *` at `$0D8814`; the second writes a VDP register list
+  through A0 and puts both back. The runner did not follow the changed return address and carried A0 into the main
+  program, so that wrote through a wrong pointer and the second handler sent the VDP whatever A0 pointed at.
+- **How it was checked:** the owner's recorded pads stop the old build at frame 7440 and not the new one. Three further
+  scripts play 6000 frames on: rings, shells, above and below the surface, and the next area.
+- **Not an error as far as known:** one row of the water surface shows at the split (row 89). The game asks for line `$59`
+  and the VDP register changes after that line, as the H-int timing says it should. Not compared with hardware.
+- **State:** see the `LOCAL_CHANGES.md` entry "Fixed: Ecco: The Tides of Time froze in the ring stage". Move to Resolved
+  when the owner confirms it.
+- **Seen on the way, not looked into:** the interpreter-only (LLE) test build of this game goes black after the second
+  title of the attract loop, where the native port shows the prologue. No port is built that way.
+- **Test runs without a window still read a connected controller** and take other paths. Set
+  `SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001` and turn the SDL joystick drivers off for them.
+
 ### Ecco the Dolphin (USA, Europe, Korea): controls erratic — fixed (2026-12-26), owner playtest pending
 
 - **Symptom:** the port in `.local/ports/Ecco-the-Dolphin-USA-Europe-Korea` started, but Ecco swam about on his own and

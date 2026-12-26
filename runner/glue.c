@@ -451,7 +451,8 @@ uint32_t recomp_resolve_ram_trampoline(uint32_t addr)
     return resolved;
 }
 
-static void irq_interp_handler_returned(void);   /* Local change: see recomp_dispatch_ram_stub */
+static void irq_interp_handler_returned(void);
+static void irq_ram_handler_returned(void);   /* Local change: see recomp_dispatch_ram_stub */
 
 /* Dispatch target is RAM-resident code. Execute it on the tier-3 interpreter
  * DIRECTLY FROM LIVE WORK RAM (m68k_interp_run_ram_handler). Games install
@@ -488,7 +489,7 @@ int recomp_dispatch_ram_stub(uint32_t addr)
          * title's per-line scroll table; the full restore made every line
          * read the same entry. */
         if (!rte_before && *g_rte_pending_ptr && g_rte_pending_ptr != &s_rte_real)
-            irq_interp_handler_returned();
+            irq_ram_handler_returned();
         return 1;
     }
     gunit_add(GUNIT_RAM_FAILURES, 1);
@@ -709,6 +710,9 @@ static int      s_sp_reset_keeps_base = 0; /* ... but part of the stack stays (l
 static uint32_t s_guest_stack_base = 0;   /* 24-bit stack top the main program started at */
 static uint32_t stack_norm(uint32_t a) { return ((a - 1u) & 0xFFFFFFu) + 1u; }
 static int s_in_floor;   /* Local change: defined with the floor below */
+/* Local change: the main program waits in a BRA * an interrupt handler sent it
+ * to (see irq_spin_step). */
+static int s_spin_parked = 0;
 
 /* Local change: 1 when `addr` is the entry of a recompiled function. */
 int genesis_native_entry(uint32_t addr)
@@ -1009,6 +1013,7 @@ void glue_run_game_chunk(uint32_t cycles)
         s_irq_cycle_debt_level = 0;
         s_nested_vint_credit = 0;   /* Local change: the handler's time has passed */
     }
+    if (s_spin_parked) return;   /* Local change: see irq_spin_step */
 
     s_chunk_cycles = cycles;
     z80_no_progress_reset();
@@ -1222,6 +1227,10 @@ static int      s_in_floor;                /* defined with the floor below */
 static int      s_irq_rte_seen = 0;      /* the handler ended with RTE */
 static uint32_t s_irq_rte_pc = 0, s_irq_rte_sp = 0;   /* its PC and A7 after the pop */
 
+/* Local change: the delivery wrote the interrupted SR and PC at the handler's
+ * entry A7, so an RTE there can be followed. */
+static int s_irq_framed = 0;
+
 /* Local change: register keep on interrupt exit. RTE restores only SR and PC;
  * a handler that leaves D0-D7/A0-A6 changed (on purpose: Gunstar Heroes' and
  * Panorama Cotton's H-int handlers step A6 through a per-line scroll table
@@ -1245,11 +1254,28 @@ static void irq_interp_handler_returned(void)
         s_irq_rte_sp = (s_irq_entry_sp + 6u) & 0xFFFFFFu;
     }
 }
+/* Local change: the same for a handler in work RAM. Its RTE pops here when the
+ * delivery wrote a frame, so that a return address it changed is followed. */
+static void irq_ram_handler_returned(void)
+{
+    const int seen = s_irq_rte_seen;
+    irq_interp_handler_returned();
+    if (seen || !s_irq_rte_seen || !s_irq_framed) return;
+    g_cpu.SR = glue_peek16(g_cpu.A[7]);
+    g_cpu.PC = glue_peek32(g_cpu.A[7] + 2u);
+    g_cpu.A[7] += 6u;
+    s_irq_rte_pc = g_cpu.PC & 0xFFFFFFu;
+}
 static void irq_keep_registers(const M68KState *after)
 {
     for (int i = 0; i < 8; i++) g_cpu.D[i] = after->D[i];
     for (int i = 0; i < 7; i++) g_cpu.A[i] = after->A[i];
 }
+/* Local change: see irq_spin_step. */
+static uint32_t s_spin_pc = 0;          /* the BRA * */
+static uint32_t s_spin_return_pc = 0;   /* the PC in the frame it was sent from */
+static int  irq_spin_step(const M68KState *after, uint32_t interrupted_pc);
+static void irq_spin_wait(void);
 static int  irq_redirected(uint32_t entry_sp, uint32_t interrupted_pc, int own_frame);
 static void irq_redirect_restart(const M68KState *after);
 
@@ -1314,6 +1340,7 @@ static void own_deliver_vint(GVDP *vdp)
 #endif
     s_irq_entry_sp = g_cpu.A[7] & 0xFFFFFFu;  /* floor: a missed handler body runs to its RTE */
     s_irq_rte_seen = 0;   /* Local change */
+    s_irq_framed = 1;     /* Local change */
     if (genesis_force_interp()) {
         /* Interpret the V-int handler body from the level-6 autovector; delivery
          * (A7/stack save-restore, stamp rebase, cycle charging) is identical. */
@@ -1382,8 +1409,10 @@ static void own_deliver_vint(GVDP *vdp)
         s_budget_cyc_seen=g_audio_cycle_counter;
     }
     recomp_interrupt_context_leave(saved_split_sp_popped);
-    s_game_yielded_vblank = 0;
+    if (!s_spin_parked) s_game_yielded_vblank = 0;
+    if (irq_keep && !precise && irq_spin_step(&irq_after, saved.PC)) irq_redirect = 0;   /* Local change */
     if (irq_redirect) irq_redirect_restart(&irq_after);   /* Local change */
+    irq_spin_wait();   /* Local change */
 }
 
 /* Local change: a V-int handler that keeps the 68000's mask at 6 or above
@@ -1522,6 +1551,8 @@ static void own_deliver_nested_vint(int credit)
     g_rte_pending_ptr = &s_rte_dummy; g_rte_pending = 0;
     s_irq_entry_sp = STK & 0xFFFFFFu;
     s_irq_rte_seen = 0;
+    const int saved_framed = s_irq_framed;
+    s_irq_framed = 0;
     ++s_nested_vint_depth;
     if (g_game_spec.call_vblank) g_game_spec.call_vblank();
     --s_nested_vint_depth;
@@ -1533,6 +1564,7 @@ static void own_deliver_nested_vint(int credit)
     s_irq_entry_sp = saved_entry_sp;
     s_irq_rte_seen = saved_rte_seen;
     s_irq_rte_pc = saved_rte_pc; s_irq_rte_sp = saved_rte_sp;
+    s_irq_framed = saved_framed;
     g_rte_pending_ptr = saved_rte_ptr; *g_rte_pending_ptr = saved_rte;
     recomp_interrupt_context_leave(saved_split_sp_popped);
     s_irq_deliveries++;
@@ -1569,6 +1601,7 @@ static void own_run_handler_interleaved(int level, GVDP *vdp)
     g_rte_pending = 0; g_rte_pending_ptr = &s_rte_dummy; g_rte_pending = 0;
     s_irq_entry_sp = g_cpu.A[7] & 0xFFFFFFu;  /* floor: a missed handler body runs to its RTE */
     s_irq_rte_seen = 0;   /* Local change */
+    s_irq_framed = 0;     /* Local change */
     if (genesis_force_interp()) {
         if (stage_interp_handler(m68k_read32(level == 6 ? 0x78 : 0x70) & 0xFFFFFFu) == M68KI_OK)
             irq_interp_handler_returned();   /* Local change */
@@ -1650,7 +1683,7 @@ void glue_own_interrupt(int level, GVDP *vdp)
              * runs at the glue_yield_for_vblank resume point. Mid-run delivery
              * (game not parked) still uses the atomic path below — no regression
              * for lag-frame V-ints. */
-            if (interleave_irq_on() && s_game_yielded_vblank) {
+            if (interleave_irq_on() && s_game_yielded_vblank && !s_spin_parked) {
                 s_pending_irq = 6;
                 s_game_yielded_vblank = 0;   /* let glue_run_game_chunk resume the fiber */
             } else {
@@ -1704,6 +1737,7 @@ void glue_own_interrupt(int level, GVDP *vdp)
         s_svc_cyc0 = cyc_before; s_svc_line0 = vdp->scanline;   /* Local change */
         s_irq_entry_sp = g_cpu.A[7] & 0xFFFFFFu;  /* floor: a missed handler body runs to its RTE */
         s_irq_rte_seen = 0;   /* Local change */
+        s_irq_framed = 1;     /* Local change */
         if (genesis_force_interp()) {
             /* Interpret the H-int handler body from the level-4 autovector. */
             if (stage_interp_handler(m68k_read32(0x70) & 0xFFFFFFu) == M68KI_OK)
@@ -1724,7 +1758,9 @@ void glue_own_interrupt(int level, GVDP *vdp)
         g_cpu = saved;
         if (irq_keep && !irq_redirect) irq_keep_registers(&irq_after);   /* Local change */
         recomp_interrupt_context_leave(saved_split_sp_popped);
+        if (irq_keep && irq_spin_step(&irq_after, saved.PC)) irq_redirect = 0;   /* Local change */
         if (irq_redirect) irq_redirect_restart(&irq_after);   /* Local change */
+        irq_spin_wait();   /* Local change */
     }
 }
 
@@ -2314,6 +2350,7 @@ void glue_restart_game_fiber(uint32_t resume_pc)
     s_game_yielded_break = 0;
 #endif
     svc_abandon();   /* Local change */
+    s_spin_parked = 0;   /* Local change */
     s_interleave_active = 0;
     s_cycle_budget = 0;
     s_main_cpu_divisor = 1;
@@ -3502,6 +3539,8 @@ typedef struct GlueRbSched {
     int32_t  irq_cycle_debt_level;
     uint32_t nested_vint_credit;   /* Local change */
     uint32_t z80_irq_early;        /* Local change: machine_z80_irq_early */
+    int32_t  spin_parked;          /* Local change: irq_spin_step */
+    uint32_t spin_pc, spin_return_pc;
     uint32_t budget_cyc_seen;
     int32_t  game_yielded_break, interleave_active;
     uint32_t chunk_cycles;
@@ -3556,6 +3595,9 @@ size_t glue_rb_sched_save(void *dst, size_t cap)
     s.irq_cycle_debt_level = s_irq_cycle_debt_level;
     s.nested_vint_credit   = s_nested_vint_credit;   /* Local change */
     s.z80_irq_early        = machine_z80_irq_early();   /* Local change */
+    s.spin_parked          = s_spin_parked;   /* Local change */
+    s.spin_pc              = s_spin_pc;
+    s.spin_return_pc       = s_spin_return_pc;
     s.budget_cyc_seen      = s_budget_cyc_seen;
 #if SONIC_REVERSE_DEBUG
     s.game_yielded_break   = s_game_yielded_break;
@@ -3618,6 +3660,9 @@ int glue_rb_sched_load(const void *src, size_t len)
     s_irq_cycle_debt_level      = s.irq_cycle_debt_level;
     s_nested_vint_credit        = s.nested_vint_credit;   /* Local change */
     machine_z80_set_irq_early(s.z80_irq_early);   /* Local change */
+    s_spin_parked               = s.spin_parked;   /* Local change */
+    s_spin_pc                   = s.spin_pc;
+    s_spin_return_pc            = s.spin_return_pc;
     s_budget_cyc_seen           = s.budget_cyc_seen;
 #if SONIC_REVERSE_DEBUG
     s_game_yielded_break        = s.game_yielded_break;
@@ -4097,6 +4142,53 @@ static int irq_redirected(uint32_t entry_sp, uint32_t interrupted_pc, int own_fr
         s_sp_reset_pending)
         return 0;
     return 1;
+}
+
+/* A handler can also set the interrupted program aside for a moment: it keeps
+ * the return address from its frame and puts there that of a BRA *, so that the
+ * next interrupt is taken with a fixed delay; that one's handler puts the
+ * address back. Ecco: The Tides of Time does this in its 3D stages, to turn
+ * the picture over at a scanline: the H-int handler in work RAM ($FFFF44) saves
+ * A0 and the return address, loads A0 with a list of VDP register values and
+ * returns to $0D8814; the next H-int writes the list to the VDP through A0 and
+ * restores both. Handled as one more plain return, the second handler wrote to
+ * the VDP from whatever A0 the main program had.
+ *
+ * The native frames of the interrupted code are still good, so nothing is
+ * abandoned: the main program is held (glue_run_game_chunk) with the registers
+ * the handler left, and interrupts are delivered to the BRA *, until a handler
+ * returns to the address in the first one's frame. That address is only
+ * compared, never run: generated code does not keep PC up to date. A return to
+ * anywhere else is a redirect as before. Called with g_cpu as it was before the
+ * delivery; returns 1 when the handler's return is dealt with here. */
+static int irq_spin_step(const M68KState *after, uint32_t interrupted_pc)
+{
+    const uint32_t pc = s_irq_rte_pc;
+    if (genesis_force_interp()) return 0;
+    if (s_spin_parked) {
+        if (pc == s_spin_pc) return 1;
+        s_spin_parked = 0;
+        if (pc != s_spin_return_pc) return 0;
+    } else {
+        if (pc == (interrupted_pc & 0xFFFFFFu) || !genesis_code_addr(pc) ||
+            glue_peek16(pc) != 0x60FEu || !s_main_fiber || !s_game_fiber)
+            return 0;
+        s_spin_parked = 1;
+        s_spin_pc = pc;
+        s_spin_return_pc = interrupted_pc & 0xFFFFFFu;
+    }
+    irq_keep_registers(after);
+    g_cpu.PC = pc;
+    g_cpu.SR = after->SR;
+    return 1;
+}
+
+/* An interrupt taken on the game fiber (a latched one, when the main program
+ * lowers its mask) must not return into the program while it is held. */
+static void irq_spin_wait(void)
+{
+    while (s_spin_parked && s_main_fiber && fiber_current() == s_game_fiber)
+        yield_to_main(GLUE_YIELD_IRQPOLL);
 }
 
 /* Continue the main program where the redirecting handler returned, with
