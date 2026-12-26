@@ -1409,8 +1409,12 @@ static void svc_slice_check(void)
      * frames ahead of the raster, dragging the Z80 along through
      * machine_z80_sync_to, then waited while the raster caught up: the game
      * and its music stopped and started. The frame's V-int stays pending
-     * (s_svc_vint_latched) and is taken nested once the mask allows. */
-    if (!s_svc_vint || s_svc_sliced || s_nested_vint_depth || s_in_floor ||
+     * (s_svc_vint_latched) and is taken nested once the mask allows.
+     * Local change: also from an interpreter run. No 68K code runs while the
+     * handler waits, so the floor's state is left alone; Mazin Saga loads its
+     * stages there (behind fades of its own), and run atomically they were
+     * skipped and the stage started about 80 frames early. */
+    if (!s_svc_vint || s_svc_sliced || s_nested_vint_depth ||
         genesis_force_interp() || fiber_current() != s_svc_fiber)
         return;
     const uint32_t elapsed = g_audio_cycle_counter - s_svc_cyc0;
@@ -1483,6 +1487,8 @@ static void svc_abandon(void)
     s_svc_vint_latched = 0;
     s_svc_passed = 0;
     s_svc_gaps = 0;
+    s_in_floor = 0;   /* the dropped handler may have waited in a floor run */
+    g_m68ki_rte_exit = 0;
     if (s_svc_fiber && fiber_reset(s_svc_fiber, svc_fiber_entry, NULL) != 0) {
         fiber_destroy(s_svc_fiber);
         s_svc_fiber = NULL;
@@ -2575,6 +2581,24 @@ static int service_hv_read(uint32_t byte_addr, uint16_t *out)
     return 1;
 }
 
+/* Local change: the V-blank flag of the VDP status ($C00004-$C00007) read in
+ * a V-int handler that is still running when its V-blank ends. The delivery
+ * holds the flag at 1, so a handler that waits for the end of V-blank spun for
+ * ever: Mazin Saga runs its game logic in the V-int, and START's fade-out
+ * ($004CD2) paces itself on the flag. The flag stays 1 until the first
+ * V-blank end after the delivery (also for a V-int taken late), then
+ * follows the handler's own cycles, as service_hv_read does. */
+static uint16_t service_vblank_flag(uint32_t byte_addr, uint16_t status)
+{
+    if (!s_svc_vint || !s_in_vblank_service || (byte_addr & 0xFFFFFCu) != 0xC00004u)
+        return status;
+    const uint32_t lines = (g_audio_cycle_counter - s_svc_cyc0) / 488u;
+    if (s_svc_line0 + lines < 262u) return status;
+    const uint32_t line = (s_svc_line0 + lines) % 262u;
+    if (line >= (uint32_t)gvdp_screen_height(&g_machine.vdp)) return (uint16_t)(status | 0x0008u);
+    return (uint16_t)(status & ~0x0008u);
+}
+
 uint16_t m68k_read16(uint32_t byte_addr)
 {
     byte_addr &= 0xFFFFFFu;
@@ -2591,7 +2615,7 @@ uint16_t m68k_read16(uint32_t byte_addr)
     HYBRID_BUMP_CYCLES();
     if (z80_ram_unscheduled_poll(byte_addr)) return 0x0000u;
     { uint16_t hv; if (service_hv_read(byte_addr, &hv)) return hv; }   /* Local change */
-    return gbus_read16(&g_machine.bus, byte_addr);
+    return service_vblank_flag(byte_addr, gbus_read16(&g_machine.bus, byte_addr));   /* Local change */
 }
 
 /* IO port access logging for joypad debugging */
@@ -2681,7 +2705,7 @@ uint8_t m68k_read8(uint32_t byte_addr)
           return (byte_addr & 1) ? (uint8_t)(hv & 0xFFu) : (uint8_t)(hv >> 8); }
     cc_bool hi = (byte_addr & 1) == 0;
     cc_bool lo = !hi;
-    cc_u16f word = gbus_read16(&g_machine.bus, byte_addr & ~1u);
+    cc_u16f word = service_vblank_flag(byte_addr, gbus_read16(&g_machine.bus, byte_addr & ~1u));   /* Local change */
     (void)lo;
     uint8_t result = hi ? (uint8_t)(word >> 8) : (uint8_t)(word & 0xFF);
     if (s_io_log_enabled && byte_addr >= 0xA10000u && byte_addr <= 0xA1001Fu) {
@@ -3065,6 +3089,10 @@ static int log_dispatch_miss_body(uint32_t addr)
         if (st == M68KI_OK) {
             irq_interp_handler_returned();   /* Local change */
             floor_record_coverage(addr, addr);
+            /* Local change: the subtree too, as for the framed run below; the
+             * drag-and-drop refine pass seeds one run's records. */
+            for (int i = 0; i < g_m68ki_discover_count; i++)
+                floor_record_coverage(g_m68ki_discover[i], addr);
             runtime_evidence_sync(RT_EVIDENCE_FLOOR_COVERAGE);
             return 1;
         }
@@ -3908,11 +3936,37 @@ void genesis_rte_signal(void)
 static int *s_rte_raised_for = NULL;
 void genesis_rte_raised(void) { s_rte_raised_for = g_rte_pending_ptr; }
 
+/* Local change: 1 when an RTE inside an interrupt handler popped a frame the
+ * handler pushed itself, so the interrupted program's frame is still on the
+ * stack: A7 after the pop is at or below the handler's entry level (its own
+ * return leaves A7 6 bytes above it). The handler goes on at the popped PC, with
+ * the popped SR. Mazin Saga's V-int ($00051C) pushes $000536 and SR $2000 and
+ * RTEs to it to lower the mask, runs the whole game logic there and returns
+ * through the real frame at $0007C0. The bound keeps a handler that moved A7 to
+ * another stack out (Elemental Master, Thunder Force III: see irq_redirected). */
+static int rte_continues_handler(void)
+{
+    if (g_rte_pending_ptr != &s_rte_dummy || s_irq_entry_sp == 0xFFFFFFFFu) return 0;
+    if (!s_in_vblank_service && !s_irq_in_progress) return 0;
+    const uint32_t sp = stack_norm((g_cpu.SR & 0x2000u) ? g_cpu.A[7] : g_cpu.USP);
+    const uint32_t entry = stack_norm(s_irq_entry_sp);
+    return sp <= entry && entry - sp <= 0x100u && genesis_code_addr(g_cpu.PC & 0xFFFFFFu);
+}
+
 static void rte_signal_popped(void)
 {
+    if (rte_continues_handler()) {   /* Local change: as in the main program below */
+        if (!rte_target_follows_call(g_cpu.PC))
+            recomp_tail_call(g_cpu.PC & 0xFFFFFFu);
+        return;
+    }
     if (g_rte_pending_ptr != &s_rte_real) {
         s_rte_raised_for = g_rte_pending_ptr;   /* Local change */
-        if (!s_irq_rte_seen) {   /* Local change: see irq_redirected */
+        /* Local change: see irq_redirected. Only the interrupt handler's own
+         * RTE: a TRAP inside it has its own flag, and its handler's RTE was
+         * taken for the interrupt's return, to the code after the TRAP (Mazin
+         * Saga's TRAP #3 at $007A6A, in its V-int). */
+        if (g_rte_pending_ptr == &s_rte_dummy && !s_irq_rte_seen) {
             s_irq_rte_seen = 1;
             s_irq_rte_pc = g_cpu.PC & 0xFFFFFFu;
             /* the supervisor stack, also after an RTE to user mode */

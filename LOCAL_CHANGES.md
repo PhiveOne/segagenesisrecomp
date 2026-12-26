@@ -1769,3 +1769,28 @@ own C (dots written opaque, as the family's Canvas does). Colours, metrics, grap
 Checked here (Linux, Aero Blasters, 1280x896 window): the card reads as the family's, GPU row `vulkan`; the Windows
 build links. Owner playtest pending.
 
+## Fixed: Mazin Saga (Japan, Korea) stayed black; V-int handlers that lower their own mask through an RTE (2026-12-25)
+
+Local change (owner report: the port shows no screen). The window opened and the program ran, but every frame was
+black. The game runs its whole logic in the V-int handler: `$00051C` pushes `$000536` and SR `$2000`, does RTE to it to
+lower the mask, and returns through the interrupt's own frame at `$0007C0`. The runner took the first RTE for the
+handler's return to other code, abandoned the main program and restarted it at `$000536` on every V-int. The
+interpreter-only (LLE) build, which delivers real interrupts, is the reference used below.
+
+- `runner/glue.c`, `rte_continues_handler`: an RTE inside an interrupt handler that leaves A7 at or below the
+  handler's entry level (at most `$100` below) popped a frame the handler pushed itself; the handler goes on at the popped
+  PC. `m68k_interp_run_handler` (`runner/m68k_interp.c`) does the same: only an RTE at the entry level ends the run.
+- `service_vblank_flag`: the V-blank flag of the VDP status read in a V-int handler was held at 1 until the handler
+  returned. It now drops at the first V-blank end after the delivery and then follows the handler's own cycles. START's
+  fade (`$004CD2`) waits for that flag and hit the instruction watchdog.
+- `rte_signal_popped`: only the interrupt handler's own RTE is recorded as the interrupt's return. The RTE of a TRAP
+  handler called inside it (`TRAP #3` at `$007A6A`) was recorded instead and read as a redirect.
+- `m68k_interp.c`: TRAPV (vector 7 when V is set). The angle routine at `$01BBA6` has two; without them the
+  interpreter fallback refused the player's and enemies' code and nothing on the stage moved.
+- `svc_slice_check`: a handler that runs longer than a frame is given to the raster frame by frame in an interpreter run
+  too (`svc_abandon` clears the floor state with it). Stage loading ran there atomically: its fades were skipped and
+  the stage started about 80 frames early.
+- An interrupt handler run by the interpreter fallback records its call subtree in `floor_coverage.toml`, as other
+  fallback runs do, so the drag-and-drop refine pass compiles it.
+
+The changes are in the runner; other ports pick them up when rebuilt.

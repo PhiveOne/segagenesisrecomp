@@ -64,6 +64,15 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ## Resolved
 
+### Mazin Saga (Japan, Korea): black screen at startup
+
+- Fixed: the game runs its logic in the V-int handler, which lowers its own mask with a pushed frame and an RTE; the
+  runner took that RTE for the handler's exit and restarted the main program every frame. Four further runner faults
+  behind it are fixed too; confirmed by the user in the running game (2026-12-25). See the `LOCAL_CHANGES.md` entry
+  "Fixed: Mazin Saga (Japan, Korea) stayed black". Other ports pick this up when rebuilt. Of 18 other games checked,
+  17 gave identical screenshots; Gunstar Heroes' stage load is no longer cut short (closer to its LLE build) and is
+  worth a playtest once rebuilt.
+
 ### Sonic The Hedgehog (USA, Europe): SEGA voice sounded static
 
 - Fixed: the end-of-frame forced V-int no longer runs a nested V-int while the long SEGA V-int handler is parked;

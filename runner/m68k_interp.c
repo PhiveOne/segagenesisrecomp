@@ -1017,6 +1017,18 @@ static M68kiStatus exec_one(const M68KInstr *ins, uint32_t *next_pc) {
         *next_pc = m68k_read32(vec * 4u) & 0xFFFFFFu;
         return M68KI_OK;
     }
+    /* Local change: TRAPV takes vector 7 when V is set, else does nothing.
+     * Mazin Saga has one after each DIVS of its angle routine ($01BBD2). */
+    case MN_TRAPV: {
+        const uint16_t sr = g_cpu.SR;
+        if (!(sr & 0x0002u)) return M68KI_OK;
+        interp_set_sr((uint16_t)(sr | 0x2000u));
+        push32(*next_pc);
+        push16(sr);
+        g_cpu.SR = (uint16_t)((sr | 0x2000u) & 0x7FFFu);
+        *next_pc = m68k_read32(7u * 4u) & 0xFFFFFFu;
+        return M68KI_OK;
+    }
     /* Local change: STOP #imm loads SR and waits for an interrupt, as the
      * generated code does (genesis_stop_until_interrupt in glue.c). Thunder
      * Force IV's boot reaches one through the interpreter fallback. */
@@ -1656,6 +1668,7 @@ M68kiStatus m68k_interp_run_handler(uint32_t entry_pc) {
 
     int depth = 0;
     int trap_depth = 0;   /* TRAPs taken inside the handler, not yet RTE'd */
+    const uint32_t entry_sp = interp_ssp();   /* Local change */
     for (;;) {
         uint32_t pc = g_cpu.PC & 0xFFFFFFu;
         /* Local change: handlers may run code in work RAM (Thunder Force
@@ -1681,8 +1694,11 @@ M68kiStatus m68k_interp_run_handler(uint32_t entry_pc) {
 
         /* An RTE that closes a TRAP taken inside this handler is executed
          * normally (it pops the frame the TRAP pushed); only the handler's
-         * own RTE ends the run. */
-        if (depth == 0 && trap_depth == 0 && ins.mnemonic == MN_RTE) {
+         * own RTE ends the run. Local change: so is an RTE below the entry
+         * stack level, through a frame the handler pushed to lower its mask
+         * and go on (Mazin Saga; see rte_continues_handler in glue.c). */
+        if (depth == 0 && trap_depth == 0 && ins.mnemonic == MN_RTE &&
+            sp_order(interp_ssp()) >= sp_order(entry_sp)) {
             interp_account_cycles(&ins);
             return M68KI_OK;                 /* handler's own return — stop, don't pop */
         }
