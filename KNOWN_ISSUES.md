@@ -91,6 +91,14 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ## Resolved
 
+### Daimakaimura (Japan): music and sound effects got worse the longer you played
+
+- Fixed: the runner kept the Z80's vblank interrupt pending until it was taken; hardware holds it for one scanline. The
+  sound driver, busy for about a frame in its handler, took it late and lost 2 bytes of stack a frame, down through its
+  own variables. Confirmed by the user in the running game (2026-12-26). See the `LOCAL_CHANGES.md` entry "Fixed:
+  Daimakaimura's sound got worse over time". Other ports pick this up when rebuilt; eight of 43 checked change slightly
+  (listed there).
+
 ### Mazin Saga (Japan, Korea): black screen at startup
 
 - Fixed: the game runs its logic in the V-int handler, which lowers its own mask with a pushed frame and an RTE; the

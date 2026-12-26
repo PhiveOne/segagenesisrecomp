@@ -226,6 +226,7 @@ void machine_init(void)
 {
     memset(&g_machine, 0, sizeof(g_machine));
     machine_z80_set_irq_early(0);   /* Local change */
+    machine_z80_set_irq_left(0);
     gvdp_init(&g_machine.vdp);
     gbus_init(&g_machine.bus, &g_machine.vdp);
     z80_init(&g_machine.z80);       /* superzazu power-on defaults */
@@ -500,6 +501,18 @@ static uint64_t s_z80_sync_calls, s_z80_sync_runs, s_z80_sync_cycles,
 static uint32_t s_z80_irq_early = 0;
 uint32_t machine_z80_irq_early(void) { return s_z80_irq_early; }
 void machine_z80_set_irq_early(uint32_t n) { s_z80_irq_early = n; }
+/* Local change: the VDP holds the Z80's INT line for one scanline. A Z80 that
+ * keeps interrupts off for longer misses that interrupt; it is not kept for
+ * later. Daimakaimura's driver waits for YM timer B (17.4 ms) inside its
+ * handler, so it misses every other one on hardware. Kept pending, the
+ * interrupt was taken between the handler's two RETIs and left a return
+ * address on the stack each time: 2 bytes a frame, down through the driver's
+ * variables and code. This is the Z80 time left on the line; time in which
+ * the Z80 is halted (bus request, reset) does not count, because the 68K's bus
+ * requests are only seen between slices. Guest state, saved like the above. */
+static uint32_t s_z80_irq_left = 0;
+uint32_t machine_z80_irq_left(void) { return s_z80_irq_left; }
+void machine_z80_set_irq_left(uint32_t n) { s_z80_irq_left = n; }
 
 /* Z80 can execute now: not held in reset and the 68K does not own its bus.
  * Applies a reset pulse the 68K made while it was halted. */
@@ -523,6 +536,7 @@ static int z80_ready(GenesisMachine *m)
 
 static void z80_assert_vblank_irq(GenesisMachine *m)
 {
+    s_z80_irq_left = Z80_PER_LINE;   /* Local change */
 #ifdef GENESIS_Z80_RECOMP
     (void)m;
     z80_recomp_assert_irq();
@@ -534,7 +548,7 @@ static void z80_assert_vblank_irq(GenesisMachine *m)
 /* Execute Z80 instructions from line-relative cycle `done` until it reaches
  * `target`; returns the cycle reached (>= target: the last instruction may
  * overshoot). Each instruction's chip writes stamp at its start cycle. */
-static uint32_t z80_run_span(GenesisMachine *m, uint32_t done, uint32_t target)
+static uint32_t z80_run_span_raw(GenesisMachine *m, uint32_t done, uint32_t target)
 {
     uint32_t start = done;
 #ifndef GENESIS_Z80_RECOMP
@@ -568,6 +582,22 @@ static uint32_t z80_run_span(GenesisMachine *m, uint32_t done, uint32_t target)
         gunit_add(GUNIT_Z80_CYCLES, done - start);
     }
     return done;
+}
+
+/* Local change: z80_run_span_raw, with the INT line released once the Z80 has
+ * run for a scanline without taking the interrupt (s_z80_irq_left). Both Z80
+ * cores keep the line in m->z80.int_pending. */
+static uint32_t z80_run_span(GenesisMachine *m, uint32_t done, uint32_t target)
+{
+    while (done < target && m->z80.int_pending && s_z80_irq_left) {
+        uint32_t stop = target - done > s_z80_irq_left ? done + s_z80_irq_left : target;
+        uint32_t now = z80_run_span_raw(m, done, stop);
+        uint32_t ran = now - done;
+        done = now;
+        s_z80_irq_left = ran < s_z80_irq_left ? s_z80_irq_left - ran : 0;
+        if (!s_z80_irq_left) m->z80.int_pending = 0;
+    }
+    return done < target ? z80_run_span_raw(m, done, target) : done;
 }
 
 /* Bring the Z80 up to master cycle `master_now` of the current wall frame

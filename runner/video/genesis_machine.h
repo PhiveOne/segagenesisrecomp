@@ -93,6 +93,9 @@ uint64_t machine_z80_progress(void);
  * See machine_z80_sync_to. */
 uint32_t machine_z80_irq_early(void);
 void machine_z80_set_irq_early(uint32_t n);
+/* Local change: Z80 cycles the asserted vblank INT line stays up. */
+uint32_t machine_z80_irq_left(void);
+void machine_z80_set_irq_left(uint32_t n);
 /* Process lifetime real interpreted instructions; excludes HALT refreshes. */
 uint64_t machine_z80_interpreted_instructions(void);
 /* [Z80-SYNC] counters: calls, runs, cycles run, halted advances, IRQ caps,

@@ -1849,3 +1849,25 @@ H-int handler returns there instead of to the interrupted program, and the next 
 Checked with old and new builds of 20 games (15 screenshots each), 14 of them running work-RAM code: 19 identical; Sonic 3
 differed in one shot, and three repeat runs of each build matched. The Tides of Time port is rebuilt.
 The change is in the runner; other ports pick it up when rebuilt.
+
+## Fixed: Daimakaimura's sound got worse over time; the Z80's vblank interrupt lasts one scanline (2026-12-26)
+
+Local change (owner report: music and sound effects deteriorate the longer you play). The VDP holds the Z80's INT line for
+one scanline; a Z80 with interrupts off for longer misses it. The runner set `int_pending` and only the Z80 taking the
+interrupt cleared it, so one that came during a long handler was taken right after it. Daimakaimura's handler waits for YM
+timer B (17.4 ms) and leaves through two `EI; RETI` pairs; the late interrupt landed between them and left a return address
+on the stack each time.
+
+- `runner/video/genesis_machine.c`: the line is released after 228 Z80 cycles (`s_z80_irq_left`, `z80_run_span`). Time in
+  which the Z80 is halted by a bus request or reset does not count: the 68K's requests are only seen between slices, and a
+  short one must not lose the interrupt.
+- `runner/glue.c`: the count is guest state, saved with the scheduler state (rewind) and cleared on reset. Save states and
+  replays from earlier builds do not match this one.
+
+Checked with old and new builds of 43 other games (1500 frames: 15 screenshots and every sound chip write). 35 write
+exactly the same. Eight differ (Golden Axe, Altered Beast, Sonic 2, Sonic 3, Shining Force, MUSHA, Thunder Force IV, Devil
+Crash). In Thunder Force IV a fade-out takes about 25 frames longer: the driver counts it in vblank interrupts and now
+misses some, as the Z80 does. Devil Crash has the same kind of difference at one song change (not traced). The others move
+or change a few notes. The pictures match, except one of Shining Force's, which was the same in three repeat runs of each
+build. Not compared with hardware. The Daimakaimura port is rebuilt.
+The change is in the runner; the other ports pick it up when rebuilt.

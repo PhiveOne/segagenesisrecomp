@@ -2360,6 +2360,7 @@ void glue_restart_game_fiber(uint32_t resume_pc)
     s_irq_cycle_debt_level = 0;
     s_nested_vint_credit = 0;   /* Local change */
     machine_z80_set_irq_early(0);   /* Local change */
+    machine_z80_set_irq_left(0);
     s_watchdog_counter = 0;
     s_vblank_fired_this_frame = 0;
     s_vblank_executed_this_frame = 0;
@@ -3539,6 +3540,7 @@ typedef struct GlueRbSched {
     int32_t  irq_cycle_debt_level;
     uint32_t nested_vint_credit;   /* Local change */
     uint32_t z80_irq_early;        /* Local change: machine_z80_irq_early */
+    uint32_t z80_irq_left;         /* Local change: machine_z80_irq_left */
     int32_t  spin_parked;          /* Local change: irq_spin_step */
     uint32_t spin_pc, spin_return_pc;
     uint32_t budget_cyc_seen;
@@ -3595,6 +3597,7 @@ size_t glue_rb_sched_save(void *dst, size_t cap)
     s.irq_cycle_debt_level = s_irq_cycle_debt_level;
     s.nested_vint_credit   = s_nested_vint_credit;   /* Local change */
     s.z80_irq_early        = machine_z80_irq_early();   /* Local change */
+    s.z80_irq_left         = machine_z80_irq_left();
     s.spin_parked          = s_spin_parked;   /* Local change */
     s.spin_pc              = s_spin_pc;
     s.spin_return_pc       = s_spin_return_pc;
@@ -3660,6 +3663,7 @@ int glue_rb_sched_load(const void *src, size_t len)
     s_irq_cycle_debt_level      = s.irq_cycle_debt_level;
     s_nested_vint_credit        = s.nested_vint_credit;   /* Local change */
     machine_z80_set_irq_early(s.z80_irq_early);   /* Local change */
+    machine_z80_set_irq_left(s.z80_irq_left);
     s_spin_parked               = s.spin_parked;   /* Local change */
     s_spin_pc                   = s.spin_pc;
     s_spin_return_pc            = s.spin_return_pc;
