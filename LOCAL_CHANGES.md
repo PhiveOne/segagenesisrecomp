@@ -1871,3 +1871,20 @@ misses some, as the Z80 does. Devil Crash has the same kind of difference at one
 or change a few notes. The pictures match, except one of Shining Force's, which was the same in three repeat runs of each
 build. Not compared with hardware. The Daimakaimura port is rebuilt.
 The change is in the runner; the other ports pick it up when rebuilt.
+
+## Fixed: Dune's missions started empty; pushed continuations after an interpreted jump, indexed jumps as tail calls (2026-12-26)
+
+Local change (owner report: missing graphics, gameplay skipped).
+
+- **`runner/glue.c`, `log_dispatch_miss_body`:** when a jump goes to code the interpreter has to run, and that code's RTS
+  goes to an address the jumping routine had pushed, the address is now popped and run (`genesis_rts_to_pushed_code`), as
+  a generated RTS does. It was left to the caller's epilogue, which only runs pushed addresses when everything above the
+  return slot is code; Dune's modulo helper has a saved A2 there. The run is also accepted when A7 rises by exactly what
+  the routine had pushed, whatever the saved register looks like.
+- **`external/m68k-recomp-core`, Genesis `code_generator.c`:** `JMP (d8,PC,Xn)` without a known table is a tail call
+  (`recomp_tail_call`), like every other jump. It called the target from inside the function, so a loop through the table
+  (Dune's briefing, `$01FA3E`) went one native call deeper each time round.
+
+Checked with old and new builds of 42 other games (15 screenshots and every sound chip write each): all identical. The
+Dune port is rebuilt.
+The second part needs the recompiler: other ports pick both up when rebuilt.

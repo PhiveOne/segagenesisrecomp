@@ -3217,7 +3217,8 @@ static int log_dispatch_miss_body(uint32_t addr)
                 const uint32_t sp1 = g_cpu.A[7] & 0xFFFFFFu;
                 int returned_above = plausible && !rewritten_slot && exit_pc != expected_ret &&
                     sp1 > sp0 && sp1 - sp0 <= 0x100u &&
-                    !rte_target_follows_call(expected_ret) && rte_target_follows_call(exit_pc);
+                    (!rte_target_follows_call(expected_ret) || (int)(sp0 - sp1) == g_split_sp_popped) &&
+                    rte_target_follows_call(exit_pc);
                 if (plausible && (exit_pc == expected_ret || rewritten_slot || returned_above)) {
                     /* Clean balanced return to the native continuation. Manifest
                      * the entry + its call/jump subtree as real code leads. */
@@ -3225,6 +3226,16 @@ static int log_dispatch_miss_body(uint32_t addr)
                     for (int i = 0; i < g_m68ki_discover_count; i++)
                         floor_record_coverage(g_m68ki_discover[i], addr);
                     runtime_evidence_sync(RT_EVIDENCE_FLOOR_COVERAGE);
+                    /* Local change: the run ended at an RTS that a 68000 takes
+                     * to code the jumping routine had pushed. Dune's modulo
+                     * helper ($049C04) saves A2, pushes $049C1C and jumps to
+                     * $049B26; left to the caller's epilogue the continuation
+                     * did not run, because the A2 above it is not a code
+                     * address. The remainder was wrong, A2 was lost and A7
+                     * stayed 8 bytes low. Same rule as a generated RTS. */
+                    const int split = g_split_sp_popped + (int)(sp1 - sp0);
+                    if (split <= -4 && genesis_rts_to_pushed_code())
+                        g_split_sp_popped = split + 4;
                     return 1;  /* handled; native caller performs the single A7 pop */
                 }
                 floor_unsafe_record(addr, run_at, exit_pc, expected_ret,

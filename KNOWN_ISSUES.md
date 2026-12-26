@@ -33,6 +33,14 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ## Resolved
 
+### Dune - The Battle for Arrakis (USA): missions started with an empty map and ended at once
+
+- Fixed: the C library's modulo helper pushes a continuation and jumps to code the interpreter has to run; the
+  continuation never ran, so remainders were wrong and the mission loaded empty. Also fixed: indexed jumps were nested
+  native calls, so the briefing's loop grew the native stack and stopped the session recording. Confirmed by the user in
+  the running game (2026-12-26). See the `LOCAL_CHANGES.md` entry "Fixed: Dune's missions started empty". Other ports
+  pick both up when rebuilt.
+
 ### Ecco: The Tides of Time (USA): froze in the 3D ring stage; black screen after START
 
 - Fixed, ring stage: a work-RAM H-int handler parks the program at a `BRA *` by changing its return address, and the next
