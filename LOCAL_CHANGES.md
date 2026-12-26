@@ -1894,3 +1894,15 @@ The second part needs the recompiler: other ports pick both up when rebuilt.
 RUNNER_MENUS.md sections 1 and 10: toasts and the hold-to-load bar take the performance overlay's font, size and rounded
 corners, and the overlay's background takes Display > Menu opacity (75% by default; it was a fixed 82%).
 The shared sizes are `gen_ovl_card_*` in `runner/overlay_draw.c`; `load_hold_test` checks the bar.
+
+## UPDATE_RUNNERS.bat updates cleaned ports, and holds back games with save states (2026-12-26)
+
+Clean-Ports.ps1 (removed since) left ports with only the program, DLLs, rom.bin and the player's files. They have no
+generated C or b/ tree, so UPDATE_RUNNERS.bat skipped them all.
+
+- `genesis_dragdrop.py restore PORT_DIR` (the batch file runs it): recompiles such a port beside its old program, from its
+  rom.bin. The region tag comes from the original ROM file (same name and content) or else the folder's name. The new
+  program must finish the scripted boot; then the player's files move to b/Release. On a failure the port is unchanged.
+- A save state (native_save_N.bin) holds host addresses and loads only in the program that wrote it, so any update makes it
+  unusable. Games that have one are held back and listed; `UPDATE_RUNNERS.bat all` updates them too.
+- The batch file is CRLF in the working copy: with LF, cmd.exe can miss a label ("cannot find the batch label specified").

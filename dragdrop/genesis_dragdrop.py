@@ -8,6 +8,10 @@ play PORT_DIR   Launch a built port (used by the port's Play.bat).
 sdl3-port PORT_DIR
                 Local change: move a port written before the SDL3 runner to
                 SDL3 (its CMakeLists.txt's SDL lines; UPDATE_RUNNERS.bat runs it).
+restore PORT_DIR
+                Local change: recompile a cleaned port (only the program, rom.bin
+                and the player's files left in its folder) from its own rom.bin,
+                keeping the player's files (UPDATE_RUNNERS.bat runs it).
 
 Generic projects use the framework's documented minimal bring-up posture (as in
 its Puyo Puyo / Rocket Knight bring-ups): discovery is the recompiler's
@@ -496,6 +500,12 @@ def recompile(rom, refine_pass=True):
         except OSError:
             raise SystemExit(f"Cannot replace {port}: it is in use. Close the game and any window inside it.")
         shutil.rmtree(retired, ignore_errors=True)
+    make_port(port, rom, data, kind, h, refine_pass)
+
+
+def make_port(port, rom, data, kind, h, refine_pass=True):
+    """Write the project into `port`, which has no game/ or b/ yet, and build it. Returns the executable."""
+    slug = port.name
     (port / "game").mkdir(parents=True)
     rom_name = "rom.bin"
     (port / "game" / rom_name).write_bytes(data)
@@ -553,6 +563,104 @@ def recompile(rom, refine_pass=True):
     say(f"  Port folder : {port}")
     say(f"  Play it     : {port / 'Play.bat'}")
     say(f"  Executable  : {exe}")
+    return exe
+
+
+# -------------------------------------------------------------------- restore
+# Local change (2026-12-26): a cleaned port (Clean-Ports.ps1, since removed) keeps only its program, DLLs, rom.bin and the
+# player's files, all in the port folder itself. Its generated C is gone, so an update of the runner needs a recompile.
+PROGRAM_FILES = ("GenesisPort.exe", "SDL3.dll", "SDL2.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
+                 "libwinpthread-1.dll", "rom.bin")
+PROJECT_ITEMS = ("game", "b", MARKER, "build.log", "CMakeLists.txt", "Play.bat", "refine-run.log")
+
+
+def is_cleaned(port):
+    return (port / "GenesisPort.exe").is_file() and (port / "rom.bin").is_file() and not (port / "b" / "Release" / "GenesisPort.exe").exists()
+
+
+def original_rom(port, data):
+    """The ROM file a port was made from: the same folder name and the same content, looked for where ROMs were dropped
+    from (GENESIS_ROMS, tools/build_ports.py's folder, and the folders other ports name). Its name carries the region tag,
+    which the folder's name has lost. None if it is not there."""
+    folders = [os.environ.get("GENESIS_ROMS", ""), r"E:\games\recomp\_ROMS\SEGA"]
+    for marker in sorted(PORTS.glob("*/" + MARKER)):
+        try:
+            folders.append(str(Path(json.loads(marker.read_text(encoding="utf-8"))["source_rom"]).parent))
+        except (OSError, ValueError, KeyError):
+            pass
+    for folder in dict.fromkeys(f for f in folders if f):
+        try:
+            for f in Path(folder).iterdir():
+                if f.suffix.lower() in EXTS and slugify(f.stem) == port.name and load_rom(f)[0] == data:
+                    return f
+        except (OSError, SystemExit):
+            continue
+    return None
+
+
+def restore(port_dir):
+    """Recompile a cleaned port beside its old program, then move the player's files to the new one. The old program stays
+    playable until the new one is built and has run the scripted boot; a failure leaves the port as it was."""
+    port = Path(port_dir).resolve()
+    if not is_cleaned(port):
+        say(f"{port.name}: not a cleaned port; left alone")
+        return 0
+    old_exe = port / "GenesisPort.exe"
+    try:
+        with old_exe.open("r+b"):   # (Windows refuses this while the game runs)
+            pass
+    except OSError:
+        raise SystemExit(f"{port.name}: the game is running; close it first.")
+    data = (port / "rom.bin").read_bytes()
+    rom = original_rom(port, data)
+    if rom:
+        name = rom.stem
+    else:
+        words = re.findall(r"-(japan|usa|europe|world|korea|brazil)(?=-|$)", port.name, re.I)
+        name = port.name.replace("-", " ") + (f" ({', '.join(words)})" if words else "")
+        rom = port / "rom.bin"
+        say(f"  NOTE: the original ROM file was not found; region from the folder's name: {words or 'none, the header is used'}")
+    h = header(data, name=name)
+    h["console"] = console_region(name)
+
+    def drop_project():
+        for item in PROJECT_ITEMS:
+            p = port / item
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                p.unlink(missing_ok=True)
+
+    drop_project()   # (what an interrupted restore left; a cleaned port has none of these)
+    try:
+        exe = make_port(port, rom, data, "raw", h)
+        say("  checking the new program with the scripted boot...")
+        code = boot_run(exe).returncode
+        if code:
+            raise SystemExit(f"{port.name}: the new program stopped in its scripted boot (exit {code}); the old one stays")
+    except BaseException:
+        log = port / "build.log"
+        if log.is_file():
+            say("  the end of its build.log:\n" + "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]))
+        drop_project()
+        raise
+    release = exe.parent
+    keep = {n.lower() for n in PROGRAM_FILES + PROJECT_ITEMS + (".titlescreen",)}
+    moved = []
+    for item in sorted(port.iterdir()):
+        if item.name.lower() in keep:
+            continue
+        target = release / item.name
+        if target.is_dir():   # (made by the scripted run; the player's own folder replaces it)
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
+        shutil.move(str(item), str(target))
+        moved.append(item.name)
+    for n in PROGRAM_FILES:   # the old program last: until here the port still starts it
+        (port / n).unlink(missing_ok=True)
+    say(f"  kept: {', '.join(moved)}")
+    return 0
 
 
 def cmake_build(port, build, log, configure, lle=False):
@@ -607,6 +715,18 @@ def report_addresses(path):
     return {int(m.group(1), 16) for m in re.finditer(r"^\s*0x([0-9A-Fa-f]+)\s*,", path.read_text(errors="replace"), re.M)}
 
 
+def boot_run(exe):
+    """Run a built port headless through BOOT_SCRIPT."""
+    (exe.parent / "refine.input").write_text(BOOT_SCRIPT, encoding="ascii")
+    # The scripted run must see only its script's input: a connected gamepad
+    # (stick drift, or someone playing another game) would otherwise steer it.
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIODRIVER="dummy",
+               SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy",   # Local change: SDL3's names too
+               SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="0")
+    return subprocess.run([str(exe), "rom.bin", "--no-launcher", "--turbo", "--input-script", "refine.input"],
+                          cwd=exe.parent, env=env, capture_output=True, timeout=600)
+
+
 def refine(port, exe, seeds, rom_size):
     """Run the built port headless through BOOT_SCRIPT and turn the runner's own
     executed-code evidence into discovery seeds: Tier-3 floor coverage (code the
@@ -618,15 +738,8 @@ def refine(port, exe, seeds, rom_size):
     reports = ("floor_coverage.toml", "floor_unsafe.toml", "interior_label_misses.toml", "dispatch_misses.toml")
     for name in reports:
         (rel / name).unlink(missing_ok=True)
-    (rel / "refine.input").write_text(BOOT_SCRIPT, encoding="ascii")
-    # The scripted run must see only its script's input: a connected gamepad
-    # (stick drift, or someone playing another game) would otherwise steer it.
-    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIODRIVER="dummy",
-               SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy",   # Local change: SDL3's names too
-               SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="0")
     try:
-        r = subprocess.run([str(exe), "rom.bin", "--no-launcher", "--turbo", "--input-script", "refine.input"],
-                           cwd=rel, env=env, capture_output=True, timeout=600)
+        r = boot_run(exe)
         (port / "refine-run.log").write_bytes(r.stdout + r.stderr)
         if r.returncode:
             say(f"  NOTE: the refine run stopped early (exit {r.returncode}); using what it recorded. "
@@ -679,11 +792,15 @@ def main():
     p.add_argument("extra", nargs=argparse.REMAINDER)
     m = sub.add_parser("sdl3-port", help="move a port written before the SDL3 runner to SDL3 (Local change)")
     m.add_argument("port_dir")
+    c = sub.add_parser("restore", help="recompile a cleaned port from its own rom.bin, keeping the player's files (Local change)")
+    c.add_argument("port_dir")
     args = parser.parse_args()
     if args.cmd == "recompile":
         recompile(args.rom, refine_pass=not args.no_refine)
     elif args.cmd == "sdl3-port":
         sys.exit(sdl3_port(args.port_dir))
+    elif args.cmd == "restore":
+        sys.exit(restore(args.port_dir))
     else:
         sys.exit(play(args.port_dir, args.extra))
 
