@@ -31,65 +31,36 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 - **Shader note:** the game picture is a sub-rectangle of a 512x480 texture, so the shader's vignette is centred on
   the texture rather than the picture (the other effects work per texel and are unaffected).
 
-### Ecco: The Tides of Time (USA): freeze and corrupt tiles in the 3D ring stage — fixed (2026-12-26), owner playtest pending
+## Resolved
 
-- **Symptom:** in the stage behind a teleport ring (rings to swim through, seen from behind Ecco), the picture filled
-  with wrong tiles at the first ring and the game stopped.
-- **Cause:** the stage's H-int handler runs from work RAM and splits the picture with two interrupts. The first keeps A0
-  and the return address from its frame, and returns to a `BRA *` at `$0D8814`; the second writes a VDP register list
-  through A0 and puts both back. The runner did not follow the changed return address and carried A0 into the main
-  program, so that wrote through a wrong pointer and the second handler sent the VDP whatever A0 pointed at.
-- **How it was checked:** the owner's recorded pads stop the old build at frame 7440 and not the new one. Three further
-  scripts play 6000 frames on: rings, shells, above and below the surface, and the next area.
-- **Not an error as far as known:** one row of the water surface shows at the split (row 89). The game asks for line `$59`
-  and the VDP register changes after that line, as the H-int timing says it should. Not compared with hardware.
-- **State:** see the `LOCAL_CHANGES.md` entry "Fixed: Ecco: The Tides of Time froze in the ring stage". Move to Resolved
-  when the owner confirms it.
-- **Seen on the way, not looked into:** the interpreter-only (LLE) test build of this game goes black after the second
-  title of the attract loop, where the native port shows the prologue. No port is built that way.
-- **Test runs without a window still read a connected controller** and take other paths. Set
+### Ecco: The Tides of Time (USA): froze in the 3D ring stage; black screen after START
+
+- Fixed, ring stage: a work-RAM H-int handler parks the program at a `BRA *` by changing its return address, and the next
+  one puts it back; the runner did not follow that. Fixed, black screen: a return through `JMP (A0)`, as in Ecco the
+  Dolphin below. Both confirmed by the user in the running game (2026-12-26). See the `LOCAL_CHANGES.md` entries "Fixed:
+  Ecco: The Tides of Time froze in the ring stage" and "Fixed: Ecco the Dolphin's controls were erratic".
+- Not an error as far as known: one row of the water surface shows at the picture split (row 89). The game asks for line
+  `$59` and the VDP register changes after that line. Not compared with hardware.
+- Not looked into: the interpreter-only (LLE) test build goes black after the second title of the attract loop, where the
+  native port shows the prologue. No port is built that way.
+- Test runs without a window still read a connected controller and take other paths. Set
   `SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001` and turn the SDL joystick drivers off for them.
 
-### Ecco the Dolphin (USA, Europe, Korea): controls erratic — fixed (2026-12-26), owner playtest pending
+### Ecco the Dolphin (USA, Europe, Korea): controls erratic
 
-- **Symptom:** the port in `.local/ports/Ecco-the-Dolphin-USA-Europe-Korea` started, but Ecco swam about on his own and
-  the pad worked only now and then, on keyboard and controller alike.
-- **Not the input code:** the pads recorded in the owner's session replay are clean, and the pad port reads correctly.
-- **Cause 1:** pressing START in the attract demo calls the game's C `longjmp` (`$002790`, from `$04BC16`): MOVEM.L
-  reloads A7, then RTS. Native code returned to the caller of `longjmp` instead of to the `setjmp` (`$0467BC`), so the
-  demo was never ended: `$FFB5F6` (demo running) stayed 1 and the autopilot kept steering.
-- **Cause 2 (hidden behind it):** the divide helper `$0010AC` returns with MOVEA.L (A7)+,A0 and JMP (A0). That was run as
-  a tail call, and a stale return address in a local variable made its caller's RTS skip one native caller too many;
-  the continued main program then lost its place when LEFT was pressed.
-- **How it was checked:** the owner's recorded pads played on the fixed native build and on an LLE (interpreter-only)
-  build, with work RAM logged every frame: `$FFB5F6`, `$FFA61C`, `$FFA624` and the pad byte `$FFDB55` change at the same
-  frames to within a few; pictures match. The old build kept `$FFB5F6` at 1.
-- **State:** fixed in the runner and the recompiler, see the `LOCAL_CHANGES.md` entry "Fixed: Ecco the Dolphin's
-  controls were erratic". Move to Resolved when the owner confirms it.
-- **Ecco: The Tides of Time (USA):** its port stayed black after START on the title; cause 2 again, not `longjmp` (the
-  same code is at `$0EB994`, but no run reached it). Port rebuilt (2026-12-26) and plays like the LLE build in two
-  scripted runs, one of them leaving the attract demo. Owner playtest pending as well.
+- Fixed: START in the attract demo calls the game's C `longjmp`, and native code returned to its caller instead of to the
+  `setjmp`, so the demo's autopilot kept steering. Behind it, the divide helper's return through `JMP (A0)` was run as a
+  tail call. Confirmed by the user in the running game (2026-12-26). See the `LOCAL_CHANGES.md` entry "Fixed: Ecco the
+  Dolphin's controls were erratic". The fix needs the recompiler: other ports pick it up when rebuilt.
 
-### Dynamite Headdy (USA, Europe): froze on the TREASURE logo — fixed (2026-12-25), owner playtest pending
+### Dynamite Headdy (USA, Europe): froze on the TREASURE logo
 
-- **Symptom:** the drag-and-drop port in `.local/ports/Dynamite-Headdy-USA-Europe` (CRC32 `3DFEEB77`) showed SEGA,
-  then TREASURE without its spinning cube, and stayed there; watchdog crash at frame 1270.
-- **Cause:** `m68k_interp_run_ram_handler` found a work-RAM routine's own return by counting JSR against RTS. The
-  cube's polygon filler (copied from ROM `$059752` to `$FF5000`) pushes two return addresses with PEA (`$FF5344`,
-  `$FF535E`) and takes them with RTS, so the run ended two calls deep and the native caller `$0596AA` popped the
-  leftovers (`$FF5326`, `$FF513C`) as D6/A4/A5.
-- **Only refined builds froze:** the refine pass compiles `$0590FE` and its callees, which makes the call into RAM
-  come from native code. With `--no-refine` or LLE the whole chain stays in the interpreter's framed run, which
-  already goes by stack position.
-- **Corrections to the earlier notes here:** D7 = `$7FF9xxxx` was not corruption (DBRA uses the low word only, and
-  the good build has the same high word). The Mazin Saga runner fix did not cure this.
-- **State:** fixed in the runner, see the `LOCAL_CHANGES.md` entry "Fixed: Dynamite Headdy froze on the TREASURE
-  logo". Scripted run of the rebuilt port: cube, title, opening demo and the first stage. Its `GenesisPort.exe` is
-  replaced. Move to Resolved when the owner confirms it.
-- **Same pattern, not changed:** `m68k_interp_run_handler` (interpreted interrupt handlers) still counts JSR/RTS and
-  would miss its RTE after a PEA/RTS pair. No game is known to hit it.
-
-## Resolved
+- Fixed: `m68k_interp_run_ram_handler` counted JSR against RTS to find a work-RAM routine's return; the cube's polygon
+  filler returns through addresses pushed with PEA, so the run ended two calls deep. Only refined builds froze. Confirmed
+  by the user in the running game (2026-12-26). See the `LOCAL_CHANGES.md` entry "Fixed: Dynamite Headdy froze on the
+  TREASURE logo".
+- Same pattern, not changed: `m68k_interp_run_handler` (interpreted interrupt handlers) still counts JSR/RTS and would
+  miss its RTE after a PEA/RTS pair. No game is known to hit it.
 
 ### Daimakaimura (Japan): music and sound effects got worse the longer you played
 
