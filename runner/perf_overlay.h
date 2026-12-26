@@ -39,6 +39,8 @@ void perf_overlay_set_pacing(const char *text);
 /* Local change (SDL3, family standard rule 5): the rendering backend actually in use, for the card's GPU row
  * ("vulkan", "direct3d12", or the 2D renderer's name). */
 void perf_overlay_set_backend(const char *text);
+/* Local change: how opaque the card's background is, 0 to 100 (Display > Menu opacity). */
+void perf_overlay_set_opacity(int percent);
 /* One line of totals on stderr: frames, hitches, 1% and 0.1% lows. */
 void perf_overlay_summary(void);
 /* Forget the previous present (after a menu or pause: that time is not a

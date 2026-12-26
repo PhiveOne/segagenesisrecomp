@@ -51,21 +51,30 @@ int genesis_load_hold_visible(const GenesisLoadHold *h)
     return h->source && !h->fired;
 }
 
-void genesis_load_hold_draw(const GenesisLoadHold *h, uint64_t now_ms,
-                            uint32_t *pixels, int opacity)
+void genesis_load_hold_size(int out_height, int *width, int *height)
 {
-    const int w = GENESIS_LOAD_HOLD_WIDTH, height = GENESIS_LOAD_HOLD_HEIGHT, dot = 2;
-    memset(pixels, 0, w * height * sizeof *pixels);
+    const int dot = gen_ovl_card_dot(out_height);
+    *width = 130 * dot;
+    *height = 22 * dot;
+}
+
+void genesis_load_hold_draw(const GenesisLoadHold *h, uint64_t now_ms,
+                            uint32_t *pixels, int out_height, int opacity)
+{
+    const int dot = gen_ovl_card_dot(out_height);
+    int w, height;
+    genesis_load_hold_size(out_height, &w, &height);
+    memset(pixels, 0, (size_t)w * height * sizeof *pixels);
     if (!genesis_load_hold_visible(h)) return;
-    /* Local change (2026-12-24): the family's hold bar (rh_ui_hold): a toast's navy at the menu opacity, no border */
-    gen_ovl_toast_back(pixels, w, height, opacity);
+    /* Local change: the family's hold bar (rh_ui_hold), a toast */
+    gen_ovl_toast_back(pixels, w, height, out_height, opacity);
     char text[40];
-    snprintf(text, sizeof text, "HOLD TO LOAD SLOT %d", h->slot);
-    gen_ovl_draw_text(pixels, w, height, (w - ((int)strlen(text) * 8 * dot - dot)) / 2, 8, text,
-                      GEN_OVL_TOAST_TEXT, dot);
-    gen_ovl_fill_rect(pixels, w, height, 12, 30, w - 24, 6, 0xFF2C303Au);   /* (the family's RH_UI_EMPTY) */
+    snprintf(text, sizeof text, "Hold to load slot %d", h->slot);
+    gen_ovl_toast_text(pixels, w, height, (w - gen_ovl_toast_text_width(text, dot)) / 2, 4 * dot, dot, text);
+    const int x = 8 * dot, bar = w - 2 * x;
+    gen_ovl_fill_rect(pixels, w, height, x, 15 * dot, bar, 3 * dot, 0xFF2C303Au);   /* (the family's RH_UI_EMPTY) */
     int filled = s_duration_ms
-        ? (int)((w - 24) * genesis_load_hold_elapsed(h, now_ms) / s_duration_ms) : w - 24;
-    if (filled > w - 24) filled = w - 24;
-    gen_ovl_fill_rect(pixels, w, height, 12, 30, filled, 6, 0xFFFFC83Cu);   /* (RH_UI_ACCENT) */
+        ? (int)((uint64_t)bar * genesis_load_hold_elapsed(h, now_ms) / s_duration_ms) : bar;
+    if (filled > bar) filled = bar;
+    gen_ovl_fill_rect(pixels, w, height, x, 15 * dot, filled, 3 * dot, 0xFFFFC83Cu);   /* (RH_UI_ACCENT) */
 }

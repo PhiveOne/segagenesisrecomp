@@ -5,8 +5,11 @@
 
 /* Host input policy: wall-clock time, independent of guest speed or refresh. */
 enum { GENESIS_LOAD_HOLD_MS = 1500, GENESIS_LOAD_HOLD_PAD = 1,
-       GENESIS_LOAD_HOLD_KEYBOARD = 2,
-       GENESIS_LOAD_HOLD_WIDTH = 344, GENESIS_LOAD_HOLD_HEIGHT = 44 };   /* Local change: the family's RH_HOLD_W/H */
+       GENESIS_LOAD_HOLD_KEYBOARD = 2 };
+/* Local change: the bar's size for an output `out_height` pixels tall (the family's rh_ui_hold_size), and the pixels its
+ * largest size takes. */
+enum { GENESIS_LOAD_HOLD_MAX_PX = 130 * 6 * 22 * 6 };
+void genesis_load_hold_size(int out_height, int *width, int *height);
 typedef struct GenesisLoadHold {
     uint64_t started_ms;
     int source, slot, fired;
@@ -27,9 +30,9 @@ int genesis_load_hold_update(GenesisLoadHold *hold, uint64_t now_ms,
                              int held, int allowed);
 int genesis_load_hold_visible(const GenesisLoadHold *hold);
 unsigned genesis_load_hold_elapsed(const GenesisLoadHold *hold, uint64_t now_ms);
-/* ARGB8888 notice; caller supplies WIDTH*HEIGHT pixels. Local change (2026-12-24, RUNNER_MENUS.md section 1): a
- * toast, "HOLD TO LOAD SLOT N" in the menu's letters on the menu's navy at `opacity` (Display > Menu opacity) with
- * the family's bar; the runner draws it at 0.8 x the panel's scale. */
+/* ARGB8888 notice; caller supplies genesis_load_hold_size's pixels. Local change (2026-12-26, RUNNER_MENUS.md section 1):
+ * a toast, "Hold to load slot N" in the performance overlay's font and size, on the menu's navy at
+ * `opacity` (Display > Menu opacity) with rounded corners and the family's bar; drawn 1:1. */
 void genesis_load_hold_draw(const GenesisLoadHold *hold, uint64_t now_ms,
-                            uint32_t *pixels, int opacity);
+                            uint32_t *pixels, int out_height, int opacity);
 #endif

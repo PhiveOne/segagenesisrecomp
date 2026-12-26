@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "overlay_font5x7.h"
+#include "overlay_draw.h"   /* Local change: the size, corners and opacity shared with the toasts */
 
 #define HISTORY 300
 #define LONG_N  3600
@@ -164,8 +165,10 @@ typedef struct { uint8_t r, g, b, a; } Rgba;
 static const Rgba k_accent = {79, 158, 255, 255}, k_accent2 = {130, 217, 255, 255},
                   k_text = {244, 247, 252, 255}, k_dim = {172, 184, 204, 255},
                   k_good = {74, 222, 128, 255}, k_warn = {250, 204, 21, 255},
-                  k_bad = {248, 113, 113, 255}, k_panel = {15, 20, 29, 209},
-                  k_white = {255, 255, 255, 0};
+                  k_bad = {248, 113, 113, 255}, k_white = {255, 255, 255, 0};
+#define CARD_BACK 0x000F141Du   /* its alpha is the menu's opacity (perf_overlay_set_opacity) */
+static int s_opacity = 75;
+void perf_overlay_set_opacity(int percent) { s_opacity = percent < 0 ? 0 : percent > 100 ? 100 : percent; }
 
 static Rgba with_alpha(Rgba c, int a) { c.a = (uint8_t)(a < 0 ? 0 : a > 255 ? 255 : a); return c; }
 static uint32_t argb(Rgba c) { return (uint32_t)c.a << 24 | (uint32_t)c.r << 16 | (uint32_t)c.g << 8 | c.b; }
@@ -256,14 +259,11 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
     double low = low_fps(0.01), low01 = low_fps(0.001);
 
     /* Sizes: Super3D's, in pixels at 1080 lines, scaled with the output */
-    float k = (float)out_height / 1080.0f;
-    if (k < 0.5f) k = 0.5f;
-    if (k > 3.0f) k = 3.0f;
-    float dot = roundf(2.0f * k);               /* the font's dot: 14 pixel capitals at 1080 lines */
-    if (dot < 1) dot = 1;
+    const float k = gen_ovl_card_scale(out_height);
+    const float dot = (float)gen_ovl_card_dot(out_height);   /* the font's dot: 14 pixel capitals at 1080 lines */
     const float pad_x = 16 * k, pad_y = 12 * k, gap_x = 12 * k;
     const float line_h = GEN_FONT5X7_LINE * dot, graph_w = roundf(300 * k), graph_h = roundf(64 * k),
-                hist_h = roundf(40 * k), radius = 12 * k;
+                hist_h = roundf(40 * k), radius = gen_ovl_card_radius(out_height);
 
     Row rows[11];
     int n = 0;
@@ -318,17 +318,8 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
         s_pixels_cap = need;
     }
 
-    /* The card: rounded corners, 82% opaque */
-    const uint32_t panel = argb(k_panel);
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
-            float cx = (float)x + 0.5f, cy = (float)y + 0.5f;
-            float qx = cx < radius ? radius : cx > width - radius ? width - radius : cx;
-            float qy = cy < radius ? radius : cy > height - radius ? height - radius : cy;
-            float ex = cx - qx, ey = cy - qy;
-            s_pixels[(size_t)y * width + x] = ex * ex + ey * ey <= radius * radius ? panel : 0u;
-        }
-    }
+    /* The card: rounded corners, at the menu's opacity (the text and the graph's lines stay as they are) */
+    gen_ovl_card_back(s_pixels, width, height, radius, (uint32_t)(s_opacity * 255 / 100) << 24 | CARD_BACK);
 
     /* The readouts: name, value, unit (dim) */
     float y = pad_y + dot;   /* (room above for the font's two dots over the line, as the family's) */

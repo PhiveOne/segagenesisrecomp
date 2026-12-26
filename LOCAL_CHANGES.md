@@ -1888,3 +1888,9 @@ Local change (owner report: missing graphics, gameplay skipped).
 Checked with old and new builds of 42 other games (15 screenshots and every sound chip write each): all identical. The
 Dune port is rebuilt.
 The second part needs the recompiler: other ports pick both up when rebuilt.
+
+## Toasts at the performance overlay's size; the overlay at the menu's opacity (2026-12-26)
+
+RUNNER_MENUS.md sections 1 and 10: toasts and the hold-to-load bar take the performance overlay's font, size and rounded
+corners, and the overlay's background takes Display > Menu opacity (75% by default; it was a fixed 82%).
+The shared sizes are `gen_ovl_card_*` in `runner/overlay_draw.c`; `load_hold_test` checks the bar.

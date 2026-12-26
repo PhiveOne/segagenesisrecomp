@@ -98,11 +98,8 @@ static void load_hold_event(const SDL_Event *event, SDL_Window *window)
     if (!s_load_hold_focused) (void)gamepad_consume_quickload();
 }
 
-/* Local change (2026-12-24, C:\agent\RUNNER_MENUS.md section 1): toasts and the hold bar at 80% of the pause
- * menu's letters. The menu's 640x448 panel is fitted to the game picture's box (menu_panel_rect), so its scale in
- * output pixels is that box's; a toast drawn at 0.8 x it has capitals 80% of the menu rows'. Pictures are
- * pixel-multiplied by the whole part of that scale, then drawn the rest of the way with linear filtering. */
-#define TOAST_SIZE 0.8f
+/* Local change (2026-12-26, C:\agent\RUNNER_MENUS.md section 1): toasts and the hold bar have the performance overlay's
+ * letter size and rounded corners, drawn at the size they are shown (overlay_draw.c). */
 static SDL_FRect toast_picture_box(SDL_Renderer *renderer)
 {
     SDL_FRect r = {0, 0, 0, 0};
@@ -112,33 +109,25 @@ static SDL_FRect toast_picture_box(SDL_Renderer *renderer)
         r.x = 0, r.y = 0, r.w = (float)ow, r.h = (float)oh;
     return r;
 }
-static float toast_scale(SDL_Renderer *renderer)
+/* The output's height, which the letters' size goes by (as perf_overlay_render's) */
+static int toast_output_height(SDL_Renderer *renderer)
 {
-    const SDL_FRect g = toast_picture_box(renderer);
-    const float panel = g.w / 640.0f < g.h / 448.0f ? g.w / 640.0f : g.h / 448.0f;
-    return TOAST_SIZE * (panel > 0 ? panel : 1.0f);
+    int ow = 0, oh = 0;
+    SDL_GetRenderOutputSize(renderer, &ow, &oh);
+    return oh;
 }
-/* `pixels` (w x h) into `*tex`, each pixel made f x f (f: the whole part of k, at least 1); linear filtering */
 static void toast_upload(SDL_Renderer *renderer, SDL_Texture **tex, int *tw, int *th,
-                         const uint32_t *pixels, int w, int h, float k)
+                         const uint32_t *pixels, int w, int h)
 {
-    int f = (int)k;
-    if (f < 1) f = 1;
-    if (f > 8) f = 8;
-    if (*tex && (*tw != w * f || *th != h * f)) { SDL_DestroyTexture(*tex); *tex = NULL; }
+    if (*tex && (*tw != w || *th != h)) { SDL_DestroyTexture(*tex); *tex = NULL; }
     if (!*tex) {
-        *tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w * f, h * f);
+        *tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
         if (!*tex) return;
         SDL_SetTextureBlendMode(*tex, SDL_BLENDMODE_BLEND);
         SDL_SetTextureScaleMode(*tex, SDL_ScaleModeLinear);
-        *tw = w * f, *th = h * f;
+        *tw = w, *th = h;
     }
-    uint32_t *big = (uint32_t *)malloc((size_t)w * f * h * f * 4);
-    if (!big) return;
-    for (int y = 0; y < h * f; y++)
-        for (int x = 0; x < w * f; x++) big[(size_t)y * w * f + x] = pixels[(size_t)(y / f) * w + x / f];
-    SDL_UpdateTexture(*tex, NULL, big, w * f * 4);
-    free(big);
+    SDL_UpdateTexture(*tex, NULL, pixels, w * 4);
 }
 /* Output pixels with no logical size, for the corner pictures; and back */
 static int toast_output_begin(SDL_Renderer *renderer, int *lw, int *lh)
@@ -159,18 +148,18 @@ static void draw_load_hold(SDL_Renderer *renderer)
 {
     s_hold_top = -1;
     if (!genesis_load_hold_visible(&s_load_hold)) return;
-    const float k0 = toast_scale(renderer);
+    const int vh = toast_output_height(renderer);
     const SDL_FRect g = toast_picture_box(renderer);
-    float k = k0;
-    if (GENESIS_LOAD_HOLD_WIDTH * k > g.w && g.w > 0) k = g.w / (float)GENESIS_LOAD_HOLD_WIDTH;   /* (a narrow picture) */
-    uint32_t pixels[GENESIS_LOAD_HOLD_WIDTH * GENESIS_LOAD_HOLD_HEIGHT];
-    genesis_load_hold_draw(&s_load_hold, SDL_GetTicks64(), pixels, g_app_config.menu_opacity);
-    toast_upload(renderer, &s_load_hold_texture, &s_load_hold_tw, &s_load_hold_th, pixels,
-                 GENESIS_LOAD_HOLD_WIDTH, GENESIS_LOAD_HOLD_HEIGHT, k);
+    static uint32_t pixels[GENESIS_LOAD_HOLD_MAX_PX];
+    int w, h;
+    genesis_load_hold_size(vh, &w, &h);
+    const float k = w > g.w && g.w > 0 ? g.w / (float)w : 1.0f;   /* (a narrow picture) */
+    genesis_load_hold_draw(&s_load_hold, SDL_GetTicks64(), pixels, vh, g_app_config.menu_opacity);
+    toast_upload(renderer, &s_load_hold_texture, &s_load_hold_tw, &s_load_hold_th, pixels, w, h);
     if (!s_load_hold_texture) return;
     int lw, lh;
     const int had = toast_output_begin(renderer, &lw, &lh);
-    const float hw = GENESIS_LOAD_HOLD_WIDTH * k, hh = GENESIS_LOAD_HOLD_HEIGHT * k, m = 16 * k;
+    const float hw = w * k, hh = h * k, m = 16 * gen_ovl_card_scale(vh);
     const SDL_FRect dst = {roundf(g.x + (g.w - hw) / 2), roundf(g.y + g.h - hh - m), roundf(hw), roundf(hh)};
     SDL_RenderTexture(renderer, s_load_hold_texture, NULL, &dst);
     s_hold_top = (int)dst.y;
@@ -184,7 +173,7 @@ static Uint32 s_notice_until;
 static SDL_Texture *s_notice_texture;
 static SDL_Renderer *s_notice_renderer;
 static int s_notice_w, s_notice_h, s_notice_stale, s_notice_tw, s_notice_th, s_notice_opacity = -1;
-static float s_notice_k;
+static int s_notice_vh;
 
 static void runner_notice(const char *text)
 {
@@ -219,17 +208,17 @@ static void draw_notice(SDL_Renderer *renderer)
         s_notice[0] = 0;
         return;
     }
-    const float k = toast_scale(renderer);
-    if (s_notice_opacity != g_app_config.menu_opacity || k != s_notice_k) s_notice_stale = 1;   /* (Menu opacity, size) */
+    const int vh = toast_output_height(renderer);
+    if (s_notice_opacity != g_app_config.menu_opacity || vh != s_notice_vh) s_notice_stale = 1;   /* (Menu opacity, size) */
     if (s_notice_stale) {
         s_notice_stale = 0;
         s_notice_opacity = g_app_config.menu_opacity;
-        s_notice_k = k;
-        gen_ovl_notice_size(s_notice, 1, &s_notice_w, &s_notice_h);
+        s_notice_vh = vh;
+        gen_ovl_notice_size(s_notice, vh, &s_notice_w, &s_notice_h);
         uint32_t *pixels = (uint32_t *)malloc((size_t)s_notice_w * s_notice_h * 4);
         if (pixels) {
-            gen_ovl_draw_notice(pixels, s_notice_w, s_notice_h, s_notice, 1, s_notice_opacity);
-            toast_upload(renderer, &s_notice_texture, &s_notice_tw, &s_notice_th, pixels, s_notice_w, s_notice_h, k);
+            gen_ovl_draw_notice(pixels, s_notice_w, s_notice_h, s_notice, vh, s_notice_opacity);
+            toast_upload(renderer, &s_notice_texture, &s_notice_tw, &s_notice_th, pixels, s_notice_w, s_notice_h);
             free(pixels);
         }
     }
@@ -238,7 +227,7 @@ static void draw_notice(SDL_Renderer *renderer)
     const int had = toast_output_begin(renderer, &lw, &lh);
     SDL_GetRendererOutputSize(renderer, &ow, &oh);
     const int m = oh / 60;
-    float kk = k;   /* (a message wider than the window: smaller) */
+    float kk = 1.0f;   /* (a message wider than the window: smaller) */
     if (s_notice_w * kk > ow - 2 * m && s_notice_w > 0) kk = (float)(ow - 2 * m) / (float)s_notice_w;
     const float tw = roundf(s_notice_w * kk), th = roundf(s_notice_h * kk);
     float ty = (float)(oh - m) - th;
@@ -3816,7 +3805,7 @@ static void pacing_check(Uint64 now, Uint64 frequency)
  * presents of a vsync lock, which show the same card again. */
 static SDL_Texture *s_perf_tex;
 static SDL_Renderer *s_perf_renderer;
-static int s_perf_w, s_perf_h, s_perf_cw, s_perf_ch;
+static int s_perf_w, s_perf_h, s_perf_cw, s_perf_ch, s_perf_opacity = -1;
 
 static void perf_overlay_render(SDL_Renderer *renderer, int redraw)
 {
@@ -3826,6 +3815,11 @@ static void perf_overlay_render(SDL_Renderer *renderer, int redraw)
     if (lw > 0 && lh > 0) SDL_RenderSetLogicalSize(renderer, 0, 0);
     SDL_GetRendererOutputSize(renderer, &ow, &oh);
     if (s_perf_renderer != renderer) { s_perf_tex = NULL; s_perf_w = s_perf_h = 0; s_perf_renderer = renderer; redraw = 1; }
+    if (s_perf_opacity != g_app_config.menu_opacity) {   /* (Display > Menu opacity, as the menu and the toasts) */
+        s_perf_opacity = g_app_config.menu_opacity;
+        perf_overlay_set_opacity(s_perf_opacity);
+        redraw = 1;
+    }
     if (redraw || !s_perf_tex) {
         int w = 0, h = 0;
         const uint32_t *pixels = perf_overlay_draw(oh, &w, &h);

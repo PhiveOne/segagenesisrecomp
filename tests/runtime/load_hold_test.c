@@ -3,18 +3,19 @@
 #include <stdlib.h>
 #include <stdint.h>
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"line %d: %s\n",__LINE__,#c);return 1;}}while(0)
-/* Local change (2026-12-24, RUNNER_MENUS.md section 1): the family's hold bar, its progress row at y 30-35 from
- * x 12 to WIDTH-12 in the family's accent colour */
+/* Local change (2026-12-26, RUNNER_MENUS.md section 1): the family's hold bar at 1080 lines (260x44), its progress row at
+ * y 30-35 from x 16 to WIDTH-16 in the family's accent colour */
+enum { LINES = 1080, WIDTH = 260, HEIGHT = 44 };
 static unsigned gold_in_bar(const uint32_t *p)
 {
     unsigned n=0;
-    for(int x=12;x<GENESIS_LOAD_HOLD_WIDTH-12;++x)if(p[32*GENESIS_LOAD_HOLD_WIDTH+x]==0xFFFFC83Cu)++n;
+    for(int x=16;x<WIDTH-16;++x)if(p[32*WIDTH+x]==0xFFFFC83Cu)++n;
     return n;
 }
 int main(int argc,char **argv)
 {
     GenesisLoadHold h={0};
-    uint32_t pixels[GENESIS_LOAD_HOLD_WIDTH*GENESIS_LOAD_HOLD_HEIGHT];
+    uint32_t pixels[WIDTH*HEIGHT];
     CHECK(!genesis_load_hold_update(&h,9000,1,1)); /* A held key alone cannot arm. */
     genesis_load_hold_begin(&h,GENESIS_LOAD_HOLD_PAD,1,1000);
     CHECK(!genesis_load_hold_update(&h,2499,1,1));
@@ -48,15 +49,17 @@ int main(int argc,char **argv)
     CHECK(!h.source);
     genesis_load_hold_begin(&h,0,1,0);genesis_load_hold_begin(&h,1,0,0);
     genesis_load_hold_begin(&h,1,10,0);CHECK(!h.source);
-    genesis_load_hold_draw(&h,0,pixels,75);
+    genesis_load_hold_draw(&h,0,pixels,LINES,75);
     for(unsigned i=0;i<sizeof pixels/sizeof *pixels;++i)CHECK(!pixels[i]);
     genesis_load_hold_begin(&h,GENESIS_LOAD_HOLD_PAD,1,0);
-    genesis_load_hold_draw(&h,0,pixels,75);CHECK(gold_in_bar(pixels)==0);
-    genesis_load_hold_draw(&h,750,pixels,75);CHECK(gold_in_bar(pixels)==(GENESIS_LOAD_HOLD_WIDTH-24)/2);
+    genesis_load_hold_draw(&h,0,pixels,LINES,75);CHECK(gold_in_bar(pixels)==0);
+    {int w,ht;genesis_load_hold_size(LINES,&w,&ht);CHECK(w==WIDTH&&ht==HEIGHT);}
+    CHECK(!pixels[0] && pixels[22*WIDTH]==0xBF101A31u); /* Rounded corners, the navy at 75%. */
+    genesis_load_hold_draw(&h,750,pixels,LINES,75);CHECK(gold_in_bar(pixels)==(WIDTH-32)/2);
     if(argc>1){FILE *f=fopen(argv[1],"wb");CHECK(f);CHECK(fwrite(pixels,1,sizeof pixels,f)==sizeof pixels);CHECK(!fclose(f));}
-    genesis_load_hold_draw(&h,1499,pixels,75);CHECK(gold_in_bar(pixels)>=GENESIS_LOAD_HOLD_WIDTH-25);
+    genesis_load_hold_draw(&h,1499,pixels,LINES,75);CHECK(gold_in_bar(pixels)>=WIDTH-33);
     genesis_load_hold_update(&h,1500,1,1);
-    genesis_load_hold_draw(&h,1500,pixels,75);
+    genesis_load_hold_draw(&h,1500,pixels,LINES,75);
     for(unsigned i=0;i<sizeof pixels/sizeof *pixels;++i)CHECK(!pixels[i]);
     puts("PASS 1500ms threshold, release/gate cancellation, fresh-press rearm, one-shot, clock and progress rendering");
     return 0;

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "overlay_draw.h"
+#include "overlay_font5x7.h"
 
 /* ASCII 32..90 (space through Z), row bitmasks LSB = left pixel.
  * Ported from the SNES runner bitmap font. */
@@ -99,31 +100,73 @@ void gen_ovl_draw_text(uint32_t *dst, int stride, int h_max,
     }
 }
 
-/* Local change: see overlay_draw.h. */
-/* Local change (2026-12-24, C:\agent\RUNNER_MENUS.md section 1): a toast is the menu's letters (the 8x8 capitals at
- * 2 pixels a font pixel, the pause menu rows' 14 px in the 640x448 panel) on the menu's navy at Display > Menu
- * opacity, no border; the runner draws it at 0.8 x the panel's scale. The same box as the family's rh_ui_notice. */
-#define TOAST_PAD 6
-void gen_ovl_notice_size(const char *text, int scale, int *width, int *height)
+/* Local change: see overlay_draw.h. The same sizes and shapes as the family's rh_ui.cpp. */
+float gen_ovl_card_scale(int out_height)
 {
-    const int dot = 2 * (scale < 1 ? 1 : scale);
-    *width = (int)strlen(text) * 8 * dot - dot + TOAST_PAD * dot + 4;
-    *height = 8 * dot + TOAST_PAD * dot + 4;
+    const float k = (float)out_height / 1080.0f;
+    return k < 0.5f ? 0.5f : k > 3.0f ? 3.0f : k;
 }
 
-void gen_ovl_toast_back(uint32_t *dst, int width, int height, int opacity)
+int gen_ovl_card_dot(int out_height)   /* (14 pixel capitals at 1080 lines) */
+{
+    const int dot = (int)(2.0f * gen_ovl_card_scale(out_height) + 0.5f);
+    return dot < 1 ? 1 : dot;
+}
+
+float gen_ovl_card_radius(int out_height) { return 12.0f * gen_ovl_card_scale(out_height); }
+
+void gen_ovl_card_back(uint32_t *dst, int width, int height, float radius, uint32_t color)
+{
+    const float most = (float)(width < height ? width : height) / 2.0f;
+    if (radius > most) radius = most;
+    for (int y = 0; y < height; y++) {
+        const float cy = (float)y + 0.5f;
+        const float ey = cy < radius ? cy - radius : cy > height - radius ? cy - (height - radius) : 0.0f;
+        for (int x = 0; x < width; x++) {
+            const float cx = (float)x + 0.5f;
+            const float ex = cx < radius ? cx - radius : cx > width - radius ? cx - (width - radius) : 0.0f;
+            dst[(size_t)y * width + x] = ex * ex + ey * ey <= radius * radius ? color : 0u;
+        }
+    }
+}
+
+/* The performance overlay's font, for the toasts */
+static void draw_text5x7(uint32_t *dst, int width, int height, int x, int y, int dot, const char *s, uint32_t color)
+{
+    for (; *s; ++s, x += GEN_FONT5X7_CELL * dot) {
+        unsigned ch = (unsigned char)*s;
+        if (ch < 32 || ch > 126) ch = '?';
+        for (int col = 0; col < 5; col++)
+            for (int row = 0; row < 8; row++)
+                if (gen_font5x7[ch - 32][col] & (1u << row))
+                    gen_ovl_fill_rect(dst, width, height, x + col * dot, y + row * dot, dot, dot, color);
+    }
+}
+int gen_ovl_toast_text_width(const char *s, int dot) { return ((int)strlen(s) * GEN_FONT5X7_CELL - 1) * dot; }
+void gen_ovl_toast_text(uint32_t *dst, int width, int height, int x, int y, int dot, const char *s)
+{
+    draw_text5x7(dst, width, height, x, y, dot, s, GEN_OVL_TOAST_TEXT);
+}
+
+void gen_ovl_notice_size(const char *text, int out_height, int *width, int *height)
+{
+    const int dot = gen_ovl_card_dot(out_height);
+    *width = gen_ovl_toast_text_width(text, dot) + 16 * dot;   /* (8 dots each side, clear of the corners) */
+    *height = 16 * dot;
+}
+
+void gen_ovl_toast_back(uint32_t *dst, int width, int height, int out_height, int opacity)
 {
     if (opacity < 0) opacity = 0;
     if (opacity > 100) opacity = 100;
-    gen_ovl_fill_rect(dst, width, height, 0, 0, width, height,
+    gen_ovl_card_back(dst, width, height, gen_ovl_card_radius(out_height),
                       (uint32_t)(opacity * 255 / 100) << 24 | (GEN_OVL_TOAST_BACK & 0xFFFFFFu));
 }
 
 void gen_ovl_draw_notice(uint32_t *dst, int width, int height,
-                         const char *text, int scale, int opacity)
+                         const char *text, int out_height, int opacity)
 {
-    const int dot = 2 * (scale < 1 ? 1 : scale);
-    gen_ovl_toast_back(dst, width, height, opacity);
-    gen_ovl_draw_text(dst, width, height, TOAST_PAD * dot / 2 + 2, (height - 7 * dot) / 2, text,
-                      GEN_OVL_TOAST_TEXT, dot);   /* (capitals: 7 of the font's 8 rows) */
+    const int dot = gen_ovl_card_dot(out_height);
+    gen_ovl_toast_back(dst, width, height, out_height, opacity);
+    gen_ovl_toast_text(dst, width, height, 8 * dot, (height - 7 * dot) / 2, dot, text);   /* (capitals: 7 rows) */
 }
