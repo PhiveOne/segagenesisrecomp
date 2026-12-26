@@ -166,6 +166,10 @@ void genesis_run_pushed_continuations(uint32_t slot);
  * in the interpreter to the routine's own return (see glue.c). */
 void genesis_continue_after_call(uint32_t pc);
 void genesis_sp_reload_from(uint32_t next_pc, uint32_t prev_sp);
+/* Local change: after a MOVEM.L loads A7 from outside the stack (longjmp). */
+void genesis_sp_restore_from(uint32_t next_pc, uint32_t prev_sp);
+/* Local change: 1 when JMP (An) to `target` is the routine's own return. */
+int genesis_manual_return(uint32_t target);
 /* Local change: a real RTE raised g_rte_pending (runner/glue.c). */
 void genesis_rte_raised(void);
 void glue_check_vblank_at(uint32_t next_pc);

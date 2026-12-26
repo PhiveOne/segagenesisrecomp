@@ -31,6 +31,26 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 - **Shader note:** the game picture is a sub-rectangle of a 512x480 texture, so the shader's vignette is centred on
   the texture rather than the picture (the other effects work per texel and are unaffected).
 
+### Ecco the Dolphin (USA, Europe, Korea): controls erratic — fixed (2026-12-26), owner playtest pending
+
+- **Symptom:** the port in `.local/ports/Ecco-the-Dolphin-USA-Europe-Korea` started, but Ecco swam about on his own and
+  the pad worked only now and then, on keyboard and controller alike.
+- **Not the input code:** the pads recorded in the owner's session replay are clean, and the pad port reads correctly.
+- **Cause 1:** pressing START in the attract demo calls the game's C `longjmp` (`$002790`, from `$04BC16`): MOVEM.L
+  reloads A7, then RTS. Native code returned to the caller of `longjmp` instead of to the `setjmp` (`$0467BC`), so the
+  demo was never ended: `$FFB5F6` (demo running) stayed 1 and the autopilot kept steering.
+- **Cause 2 (hidden behind it):** the divide helper `$0010AC` returns with MOVEA.L (A7)+,A0 and JMP (A0). That was run as
+  a tail call, and a stale return address in a local variable made its caller's RTS skip one native caller too many;
+  the continued main program then lost its place when LEFT was pressed.
+- **How it was checked:** the owner's recorded pads played on the fixed native build and on an LLE (interpreter-only)
+  build, with work RAM logged every frame: `$FFB5F6`, `$FFA61C`, `$FFA624` and the pad byte `$FFDB55` change at the same
+  frames to within a few; pictures match. The old build kept `$FFB5F6` at 1.
+- **State:** fixed in the runner and the recompiler, see the `LOCAL_CHANGES.md` entry "Fixed: Ecco the Dolphin's
+  controls were erratic". Move to Resolved when the owner confirms it.
+- **Ecco: The Tides of Time (USA):** its port stayed black after START on the title; cause 2 again, not `longjmp` (the
+  same code is at `$0EB994`, but no run reached it). Port rebuilt (2026-12-26) and plays like the LLE build in two
+  scripted runs, one of them leaving the attract demo. Owner playtest pending as well.
+
 ### Dynamite Headdy (USA, Europe): froze on the TREASURE logo — fixed (2026-12-25), owner playtest pending
 
 - **Symptom:** the drag-and-drop port in `.local/ports/Dynamite-Headdy-USA-Europe` (CRC32 `3DFEEB77`) showed SEGA,

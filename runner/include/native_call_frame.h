@@ -15,6 +15,7 @@ typedef struct GenesisNativeCallFrame {
     uint32_t addr;
     struct GenesisNativeCallFrame *prev;
     void (*function)(void);
+    uint32_t sp;   /* Local change: A7 at the call, the callee's return slot */
 } GenesisNativeCallFrame;
 extern GenesisNativeCallFrame *g_recomp_native_frame;
 void recomp_native_drain(GenesisNativeCallFrame *);
@@ -24,7 +25,7 @@ void recomp_tail_call(uint32_t);
  * in the caller exposes the direct C edge to the host compiler without hiding
  * pending tails, nested IRQs, stack skips or a fiber suspension. */
 #define RECOMP_CALL_NATIVE(fn) do { \
-    GenesisNativeCallFrame _native_frame={0,0,g_recomp_native_frame,0}; \
+    GenesisNativeCallFrame _native_frame={0,0,g_recomp_native_frame,0,g_cpu.A[7]}; \
     g_recomp_native_frame=&_native_frame; \
     ++g_native_direct_calls; \
     (fn)(); \

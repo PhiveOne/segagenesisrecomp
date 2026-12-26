@@ -705,6 +705,7 @@ static void interp_drive_mainloop(uint32_t entry_pc) {
 static int      s_sp_reset_pending = 0;   /* restart requested by the game fiber */
 static uint32_t s_sp_reset_pc = 0;        /* where the main program continues */
 static int      s_sp_reset_resume = 0;    /* the current resume is such a restart */
+static int      s_sp_reset_keeps_base = 0; /* ... but part of the stack stays (longjmp) */
 static uint32_t s_guest_stack_base = 0;   /* 24-bit stack top the main program started at */
 static uint32_t stack_norm(uint32_t a) { return ((a - 1u) & 0xFFFFFFu) + 1u; }
 static int s_in_floor;   /* Local change: defined with the floor below */
@@ -802,7 +803,8 @@ static void game_fiber_func(void *param)
         }
         const int sp_reset = s_sp_reset_resume;   /* Local change */
         s_sp_reset_resume = 0;
-        if (sp_reset) s_guest_stack_base = stack_norm(g_cpu.A[7]);
+        if (sp_reset && !s_sp_reset_keeps_base) s_guest_stack_base = stack_norm(g_cpu.A[7]);
+        s_sp_reset_keeps_base = 0;
         if (sp_reset)
             resume_run_at(resume_pc);   /* Local change */
         else if (g_game_spec.call_resume)
@@ -4005,6 +4007,65 @@ void genesis_sp_reload_from(uint32_t next_pc, uint32_t prev_sp)
     s_watchdog_counter = 0;
     yield_to_main(GLUE_YIELD_IRQPOLL);
     /* Not reached: the scheduler resets this fiber before resuming it. */
+}
+
+/* After MOVEM.L loads A7 along with other registers from a buffer outside the
+ * stack. A higher A7 than before, still on the main program's stack, is a C
+ * longjmp: the calls made since the matching setjmp are abandoned. The native
+ * frames of those calls are still live, and the RTS that follows returned into
+ * the innermost of them instead of to the setjmp. Ecco the Dolphin leaves its
+ * attract demo this way when START is pressed ($002790, called at $04BC16):
+ * the longjmp was lost, so the game started with the demo still flagged on and
+ * its autopilot steering Ecco, and the pad was read only now and then.
+ * Restart the game fiber at the next instruction with the registers as they
+ * are; game_fiber_func then follows the return addresses left on the stack.
+ * The LLE build has no native frames and needs none of this. A lower A7 (a
+ * switch to another stack) and interrupt handlers are left alone. */
+void genesis_sp_restore_from(uint32_t next_pc, uint32_t prev_sp)
+{
+    const uint32_t sp = stack_norm(g_cpu.A[7]);
+    if (genesis_force_interp() || sp <= stack_norm(prev_sp)) return;
+    if (!s_main_fiber || !s_game_fiber || !s_game_running || s_state_parked ||
+        s_sp_reset_pending || s_in_vblank_service || s_irq_in_progress ||
+        fiber_current() != s_game_fiber || !s_guest_stack_base)
+        return;
+    if (sp > s_guest_stack_base) return;
+    fprintf(stderr, "[SP] longjmp before $%06X (A7 $%06X to $%06X): continuing there\n",
+            (unsigned)(next_pc & 0xFFFFFFu), (unsigned)(prev_sp & 0xFFFFFFu),
+            (unsigned)(g_cpu.A[7] & 0xFFFFFFu));
+    s_sp_reset_pc = next_pc & 0xFFFFFFu;
+    s_sp_reset_keeps_base = 1;
+    s_sp_reset_pending = 1;
+    s_watchdog_counter = 0;
+    yield_to_main(GLUE_YIELD_IRQPOLL);
+    /* Not reached: the scheduler resets this fiber before resuming it. */
+}
+
+/* JMP (An) in generated code: 1 when the routine has popped exactly its own
+ * return slot and jumps to a return address, so the jump is its return. The
+ * slot goes back on the stack, as a generated RTS leaves it, for the native
+ * caller to pop; the caller also follows an address that differs from its own.
+ * Ecco the Dolphin's signed divide ($0010AC) does MOVEA.L (A7)+,A0 at $0010B4
+ * and JMP (A0) at $0010CA. As a tail call, the rest of the caller ran as a
+ * continuation, whose RTS had to guess how many native callers to skip from
+ * the return addresses in the popped range; a stale one in a local variable
+ * made it two, and the player control routine ended with registers still on
+ * the stack. */
+int genesis_manual_return(uint32_t target)
+{
+#ifdef GENESIS_HAS_NATIVE_CALL_FRAME
+    const GenesisNativeCallFrame *frame = g_recomp_native_frame;
+    if (!frame || ((g_cpu.A[7] - 4u - frame->sp) & 0xFFFFFFu) != 0 ||
+        (target & 0xFFFFFFu) >= loaded_rom_limit() || !rte_target_follows_call(target) ||
+        pc_follows_trap(target))
+        return 0;
+    g_cpu.A[7] -= 4u;
+    m68k_write32(g_cpu.A[7], target);
+    return 1;
+#else
+    (void)target;
+    return 0;
+#endif
 }
 
 /* An interrupt handler normally returns with RTE through the frame it was

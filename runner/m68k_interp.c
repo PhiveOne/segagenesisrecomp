@@ -1155,9 +1155,16 @@ static M68kiStatus exec_one(const M68KInstr *ins, uint32_t *next_pc) {
     }
 
     /* ---- MOVEM ---- */
-    case MN_MOVEM:
+    case MN_MOVEM: {
+        const uint32_t sp_prev = g_cpu.A[7];
+        const int ea_mode = (ins->src_ea >> 3) & 7;
         do_movem(ins, sz);
+        /* Local change: longjmp, as generated code checks (MN_MOVEM). */
+        if (sz == M68K_SIZE_L && (ins->words[0] & 0x0400u) && (ins->words[1] & 0x8000u) &&
+            !(ea_mode >= 1 && ea_mode <= 6 && (ins->src_ea & 7) == 7))
+            genesis_sp_restore_from(fall, sp_prev);
         return M68KI_OK;
+    }
 
     /* ---- LINK / UNLK ---- */
     case MN_LINK: {

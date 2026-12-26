@@ -1809,3 +1809,26 @@ addresses with PEA, jumps into unrolled code and leaves it by RTS (`$FF5344`-`$F
 Checked with old and new runner builds of 20 other games (15 screenshots each): identical (Sonic 3 on the repeat runs), 14 of them running work-RAM
 code this way (Battletoads, both Ecco games, Castlevania Bloodlines, Alien Soldier, Gunstar Heroes and others). The
 change is in the runner; other ports pick it up when rebuilt.
+
+## Fixed: Ecco the Dolphin's controls were erratic; longjmp and returns through JMP (An) (2026-12-26)
+
+Local change (owner report: keyboard and controller controls are erratic). The attract demo was never ended when START
+was pressed, so its autopilot kept steering Ecco during play. Two faults:
+
+- **longjmp.** `$002790` restores the registers and A7 with MOVEM.L (A0)+ and returns to the `setjmp`. The native
+  frames of the abandoned calls were still live, and the RTS returned into the innermost of them. A MOVEM.L that loads
+  A7 from outside the stack now calls `genesis_sp_restore_from` (`profiles/genesis/code_generator.c`,
+  `runner/m68k_interp.c`, `runner/glue.c`). When A7 went up and is still on the main program's stack, the game fiber
+  restarts at the next instruction with its registers and follows the return addresses left on the stack, as the stack
+  reset for Landstalker does; the stack base is kept.
+- **Return through JMP (An).** The divide helper `$0010AC` pops its return address into A0 and ends in JMP (A0). That
+  ran the rest of the caller as a tail call, and its RTS had to guess from the popped range how many native callers to
+  skip. JMP (An) now asks `genesis_manual_return` (`runner/glue.c`) first: when exactly the routine's own return slot
+  was popped (the native call frame now records its A7) and the target follows a JSR/BSR, the slot goes back and the
+  jump is a plain return.
+
+Checked with old and new builds of 20 other games (15 screenshots each), nine of them with code that pops an address
+and jumps to it: 18 identical, Sonic 3 identical on two repeat runs. Ecco: The Tides of Time changed for the better: the
+old build stayed black after START on the title, where the new one goes on into play like the LLE build. That is the
+JMP (An) change: the game has the same longjmp code, but the runs never reached it. Both Ecco ports are rebuilt.
+Both changes need the recompiler: other ports pick them up when rebuilt, not by a runner update alone.
