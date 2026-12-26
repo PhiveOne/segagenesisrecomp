@@ -1794,3 +1794,18 @@ interpreter-only (LLE) build, which delivers real interrupts, is the reference u
   fallback runs do, so the drag-and-drop refine pass compiles it.
 
 The changes are in the runner; other ports pick them up when rebuilt.
+
+## Fixed: Dynamite Headdy froze on the TREASURE logo; work-RAM routines that return through PEA (2026-12-25)
+
+Local change (owner report: the port does not go past the SEGA logo). TREASURE appeared without its cube and the game
+hung in the cube's polygon filler, which runs from work RAM at `$FF5000` and patches itself. The filler pushes return
+addresses with PEA, jumps into unrolled code and leaves it by RTS (`$FF5344`-`$FF5388`).
+
+- `runner/m68k_interp.c`, `m68k_interp_run_ram_handler`: the routine's own RTS/RTR is now the one at the stack level it
+  was entered at, as in `m68k_interp_run_framed`. It was found by counting JSR against RTS, and an RTS that takes a
+  PEA'd address made the count reach zero too early. A return through the newest call's own slot is always nested,
+  also on another stack. An RTE unwinds the JSR return addresses still on the stack.
+
+Checked with old and new runner builds of 20 other games (15 screenshots each): identical (Sonic 3 on the repeat runs), 14 of them running work-RAM
+code this way (Battletoads, both Ecco games, Castlevania Bloodlines, Alien Soldier, Gunstar Heroes and others). The
+change is in the runner; other ports pick it up when rebuilt.

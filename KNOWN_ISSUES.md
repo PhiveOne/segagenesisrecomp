@@ -31,36 +31,24 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 - **Shader note:** the game picture is a sub-rectangle of a 512x480 texture, so the shader's vignette is centred on
   the texture rather than the picture (the other effects work per texel and are unaffected).
 
-### Dynamite Headdy (USA, Europe): freezes on the TREASURE logo, watchdog crash at frame 1270 — HLE only; LLE boots; root cause open
+### Dynamite Headdy (USA, Europe): froze on the TREASURE logo — fixed (2026-12-25), owner playtest pending
 
-- **Symptom:** the generic drag-and-drop port in `.local/ports/Dynamite-Headdy-USA-Europe` (No-Intro dump, CRC32
-  `3DFEEB77`) boots to the TREASURE logo (by ~frame 300) and then freezes; the title never appears. Scripted
-  screenshots at frames 400 and 700 are pixel-identical (`b/Release/test/hle_a.png`, `hle_b.png`). The HLE build
-  dies at frame 1270 with `watchdog: 10000000 bus accesses without yield`, last access `READ $FF97CC` —
-  deterministic across runs (`b/Release/last_error.log`).
-- **Ruled out:** not the ROM, not the interpreter. An LLE build of the same port
-  (`cmake -B b -DGENESIS_EXECUTION_PROFILE=lle`) boots: TREASURE at frame 400, the title screen at frame 700
-  (`lle_a.png`, `lle_b.png`), clean through frame 1250 with no crash. The failure is specific to the HLE native
-  execution path. The dispatch audit is clean too (`interior_unresolved=0`, empty `dispatch_misses.toml`).
-- **Findings:** at crash time the M68K spins in a work-RAM routine at `$FF5160` — a byte-identical copy of ROM
-  `$598B2-$59962`, an index-driven block-OR merge whose loop is `dbra d7` at `$59958`. D7 (the loop counter) reads
-  `$7FF9xxxx`, host-pointer-shaped and non-monotonic between samples, while the routine's own prologue
-  (`$598AA: move.w $9124,d7; sub.w a0,d7; asr.w #1,d7`) computes the counter from `$9124`/`$9122` (seeded
-  `$8f00`/`$8f80` by the outer loop at `$5986E`/`$59874`) and cannot produce `$7FF9xxxx`. The control block
-  `$FF9000-$FF912F` reads back all-zero, inconsistent with the live pointers A0/A1 walking `$FF97xx`/`$FFA5xx`.
-  The range `$0598B2-$059962` is not among the port's 723 recompiled functions (a discovery gap between `$0597A4`
-  and `$059B3E`), so it runs on the interpreter floor even in the HLE build — the corruption must come from the
-  native side feeding it. The reverse-debug build's crash trail (last 64 block transitions) shows the V-int handler
-  (`$011A04`) and the `$05B3CC` table iteration running natively right up to the stall.
-- **State (2026-12-22):** LLE confirmed booting; HLE root cause open. The port's `CMakeLists.txt` currently carries
-  `REVERSE_DEBUG ON` + `SONIC_REVERSE_DEBUG=1` for diagnostics (original kept as `CMakeLists.txt.hle-backup`; the
-  drag-and-drop tool rewrites it when the ROM is dropped again). `b/Release/debug.ini` enables the TCP debug server,
-  and `b` is configured HLE with reverse-debug codegen.
-- **Next:** find why the work-RAM routine receives a garbage D7 / state only under native execution — suspect the
-  native→interpreter register handoff or the dispatch into this routine (compare HLE vs LLE execution around the
-  call; `rdb_break` at the caller). Fix, regenerate, rebuild HLE and verify boot + play with the standard script.
-  Fallback if the bug proves game-specific and stubborn: add CRC32 `3DFEEB77` to `INTERPRETED_GAMES` in
-  `dragdrop/genesis_dragdrop.py` and ship it as LLE (precedent: Darius II, DJ Boy).
+- **Symptom:** the drag-and-drop port in `.local/ports/Dynamite-Headdy-USA-Europe` (CRC32 `3DFEEB77`) showed SEGA,
+  then TREASURE without its spinning cube, and stayed there; watchdog crash at frame 1270.
+- **Cause:** `m68k_interp_run_ram_handler` found a work-RAM routine's own return by counting JSR against RTS. The
+  cube's polygon filler (copied from ROM `$059752` to `$FF5000`) pushes two return addresses with PEA (`$FF5344`,
+  `$FF535E`) and takes them with RTS, so the run ended two calls deep and the native caller `$0596AA` popped the
+  leftovers (`$FF5326`, `$FF513C`) as D6/A4/A5.
+- **Only refined builds froze:** the refine pass compiles `$0590FE` and its callees, which makes the call into RAM
+  come from native code. With `--no-refine` or LLE the whole chain stays in the interpreter's framed run, which
+  already goes by stack position.
+- **Corrections to the earlier notes here:** D7 = `$7FF9xxxx` was not corruption (DBRA uses the low word only, and
+  the good build has the same high word). The Mazin Saga runner fix did not cure this.
+- **State:** fixed in the runner, see the `LOCAL_CHANGES.md` entry "Fixed: Dynamite Headdy froze on the TREASURE
+  logo". Scripted run of the rebuilt port: cube, title, opening demo and the first stage. Its `GenesisPort.exe` is
+  replaced. Move to Resolved when the owner confirms it.
+- **Same pattern, not changed:** `m68k_interp_run_handler` (interpreted interrupt handlers) still counts JSR/RTS and
+  would miss its RTE after a PEA/RTS pair. No game is known to hit it.
 
 ## Resolved
 

@@ -63,9 +63,9 @@ M68kiStatus m68k_interp_run_framed(uint32_t entry_pc, uint32_t *out_exit_pc);
 /*
  * RAM-handler capsule — executes RAM-RESIDENT code decoding every instruction
  * from LIVE memory (self-modifying copied handlers stay correct). A7-neutral
- * at the depth-0 RTS/RTR (peeks *out_exit_pc); an RTE at any depth mirrors
- * generated-code semantics (set g_rte_pending, unwind capsule-pushed frames,
- * return to the C caller). Per-instruction cycle accounting included.
+ * at its own RTS/RTR, found by stack position (peeks *out_exit_pc); an RTE at
+ * any depth mirrors generated-code semantics (set g_rte_pending, unwind
+ * capsule-pushed frames, return to the C caller). Per-instruction cycle accounting included.
  */
 M68kiStatus m68k_interp_run_ram_handler(uint32_t entry_pc, uint32_t *out_exit_pc);
 

@@ -1742,7 +1742,8 @@ M68kiStatus m68k_interp_run_handler(uint32_t entry_pc) {
  * the very next fetch, exactly like hardware.
  *
  * Exit contract (mirrors the generated code's ABI):
- *   - depth-0 RTS/RTR: PEEK the return target without popping (A7-neutral);
+ *   - the capsule's own RTS/RTR (see ram_own_return): PEEK the return target
+ *     without popping (A7-neutral);
  *     the generated caller performs the single pop — identical to the framed
  *     capsule and to recomp_dispatch_ram_stub's old hand-decoded RTS path.
  *   - RTE at any depth: the generated equivalent is `g_rte_pending = 1;
@@ -1752,6 +1753,35 @@ M68kiStatus m68k_interp_run_handler(uint32_t entry_pc) {
  * Cycle accounting runs per instruction (interp_account_cycles), the same
  * tail the generated code emits.
  * ------------------------------------------------------------------------- */
+/* Local change: the JSR/BSR return addresses a RAM capsule has pushed and not
+ * yet consumed, by the stack address of each. An RTS is the capsule's own only
+ * at the entry stack level; counting JSR against RTS is not enough, because an
+ * RTS can also take an address the code pushed with PEA. Dynamite Headdy's
+ * polygon filler at $FF5344 pushes two that way and jumps into unrolled code
+ * that ends in RTS: the count reached zero two calls deep, the run ended
+ * there, and the native caller popped the leftover return addresses as its
+ * saved registers. */
+#define RAM_CALL_SLOTS 256
+typedef struct RamCalls { int n; uint32_t slot[RAM_CALL_SLOTS]; } RamCalls;
+
+static void ram_call_pushed(RamCalls *c)
+{
+    if (c->n < RAM_CALL_SLOTS) c->slot[c->n++] = sp_order(g_cpu.A[7]);
+}
+/* Forget the slots the stack pointer has moved past. */
+static void ram_call_prune(RamCalls *c)
+{
+    while (c->n > 0 && c->slot[c->n - 1] < sp_order(g_cpu.A[7])) c->n--;
+}
+/* 1 when a return through the address at `slot` leaves the capsule. A return
+ * through the newest call's own slot never does, whatever stack it is on. */
+static int ram_own_return(const RamCalls *c, uint32_t slot, uint32_t entry_sp, uint16_t entry_sr)
+{
+    slot = sp_order(slot);
+    if (c->n > 0 && c->slot[c->n - 1] == slot) return 0;
+    return !((g_cpu.SR ^ entry_sr) & 0x2000u) && slot >= sp_order(entry_sp);
+}
+
 M68kiStatus m68k_interp_run_ram_handler(uint32_t entry_pc, uint32_t *out_exit_pc)
 {
     g_cpu.PC = entry_pc & 0xFFFFFFu;
@@ -1760,19 +1790,21 @@ M68kiStatus m68k_interp_run_ram_handler(uint32_t entry_pc, uint32_t *out_exit_pc
     g_m68ki_discover_count = 0;
     if (out_exit_pc) *out_exit_pc = 0;
 
-    int depth = 0;
+    RamCalls calls; calls.n = 0;   /* Local change: was a JSR/RTS count */
+    const uint32_t entry_sp = g_cpu.A[7];
+    const uint16_t entry_sr = g_cpu.SR;
     int trap_depth = 0;   /* TRAPs taken inside the capsule, not yet RTE'd */
     for (;;) {
         uint32_t pc = g_cpu.PC & 0xFFFFFFu;
         if (!pc_fetchable(pc)) { g_m68ki_bad_pc = pc; return M68KI_HALT_BADADDR; }
         if (interp_game_hook(pc)) {
-            /* Implicit RTS: at depth 0 the capsule's own return (peeked). */
-            if (depth == 0) {
+            /* Implicit RTS: at the entry level the capsule's own return (peeked). */
+            if (ram_own_return(&calls, g_cpu.A[7], entry_sp, entry_sr)) {
                 if (out_exit_pc) *out_exit_pc = m68k_read32(g_cpu.A[7]) & 0xFFFFFFu;
                 return M68KI_OK;
             }
             g_cpu.PC = pop32_rts() & 0xFFFFFFu;
-            depth--;
+            ram_call_prune(&calls);
             continue;
         }
 
@@ -1782,8 +1814,9 @@ M68kiStatus m68k_interp_run_ram_handler(uint32_t entry_pc, uint32_t *out_exit_pc
             return M68KI_HALT_UNIMPL;
         }
 
-        /* Depth-0 subroutine return: peek, don't pop (A7-neutral). */
-        if (depth == 0 && (ins.mnemonic == MN_RTS || ins.mnemonic == MN_RTR)) {
+        /* The capsule's own return: peek, don't pop (A7-neutral). */
+        if ((ins.mnemonic == MN_RTS || ins.mnemonic == MN_RTR) &&
+            ram_own_return(&calls, g_cpu.A[7] + (ins.mnemonic == MN_RTR ? 2u : 0u), entry_sp, entry_sr)) {
             uint32_t ret = (ins.mnemonic == MN_RTR)
                                ? m68k_read32(g_cpu.A[7] + 2u)
                                : m68k_read32(g_cpu.A[7]);
@@ -1798,7 +1831,8 @@ M68kiStatus m68k_interp_run_ram_handler(uint32_t entry_pc, uint32_t *out_exit_pc
          * and hand control back to the C caller. */
         /* An RTE closing a TRAP taken inside this capsule pops normally. */
         if (ins.mnemonic == MN_RTE && trap_depth == 0) {
-            g_cpu.A[7] += 4u * (uint32_t)depth;
+            ram_call_prune(&calls);
+            g_cpu.A[7] += 4u * (uint32_t)calls.n;
             g_rte_pending = 1;
             genesis_rte_raised();   /* Local change: a real RTE (runner/glue.c) */
             interp_account_cycles(&ins);
@@ -1817,9 +1851,9 @@ M68kiStatus m68k_interp_run_ram_handler(uint32_t entry_pc, uint32_t *out_exit_pc
         interp_account_cycles(&ins);
 
         if (ins.mnemonic == MN_JSR || ins.mnemonic == MN_BSR)
-            depth++;
+            ram_call_pushed(&calls);
         else if (ins.mnemonic == MN_RTS || ins.mnemonic == MN_RTR)
-            depth--;
+            ram_call_prune(&calls);
         else if (ins.mnemonic == MN_TRAP)
             trap_depth++;
         else if (ins.mnemonic == MN_RTE && trap_depth > 0)
