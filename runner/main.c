@@ -4055,6 +4055,15 @@ int main(int argc, char *argv[])
             replay_path=argv[++i];no_launcher=1;
         } else if (strcmp(argv[i], "--no-launcher") == 0) {
             no_launcher = 1;
+        /* The renderer to try in this run */
+        } else if (strcmp(argv[i], "--vulkan") == 0) {
+            genesis_display_wanted = "vulkan";
+        } else if (strcmp(argv[i], "--d3d") == 0 || strcmp(argv[i], "--d3d12") == 0) {
+            genesis_display_wanted = "direct3d12";
+        } else if (strcmp(argv[i], "--d3d11") == 0) {
+            genesis_display_wanted = "direct3d11";
+        } else if (strcmp(argv[i], "--opengl") == 0) {
+            genesis_display_wanted = "opengl";
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             debug_port_cli = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--target-fps") == 0 && i + 1 < argc) {

@@ -278,6 +278,12 @@ saturation and the picture's softness and persistence (`shader_scanline`,
 Direct3D 12. A **RESOLUTION SCALE** above Native is the player's choice of
 OpenGL, which the internal-resolution path needs; it has no shader.
 
+**To try another renderer**, start the port with a switch: `Play.bat
+--vulkan`, `--d3d` (Direct3D 12), `--d3d11` or `--opengl`. It holds for that
+run only. If that one cannot start, the usual order follows. A resolution
+scale above Native is used only with `--opengl` in such a run. The shader
+stays off with `--d3d11` and `--opengl`.
+
 **F12** saves the current picture as the port's title screen: a PNG in a
 `.titlescreen` folder inside the port's own folder, named after that folder.
 Each press overwrites the file. **Ctrl+F12** dumps the

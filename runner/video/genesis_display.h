@@ -29,6 +29,9 @@ typedef struct GenesisShaderSettings {
     int softness, persistence;              /* 0-100: 0, 0 (picture effects, before upload) */
 } GenesisShaderSettings;
 
+/* A renderer to try in this run (main.c: --vulkan, --d3d, --d3d11, --opengl), by SDL's name; NULL: the usual order.
+ * Set before the renderer is made. */
+extern const char *genesis_display_wanted;
 /* The window's renderer: see above. vsync: present on the display's refresh. hd_scale > 1: OpenGL. */
 SDL_Renderer *genesis_display_create_renderer(SDL_Window *window, int vsync, unsigned hd_scale);
 void genesis_display_destroy(SDL_Renderer *renderer);

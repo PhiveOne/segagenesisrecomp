@@ -52,12 +52,19 @@ static void make_shader(SDL_Renderer *renderer)
 }
 
 /* Vulkan first, Direct3D 12 next, SDL's default pick last — never failing to start over a missing GPU API */
+const char *genesis_display_wanted;
 SDL_Renderer *genesis_display_create_renderer(SDL_Window *window, int vsync, unsigned hd_scale)
 {
-    static const char *const kDrivers[] = {"vulkan", "direct3d12", NULL};
+    const char *kDrivers[] = {"vulkan", "direct3d12", NULL};
     SDL_Renderer *renderer = NULL;
+    const char *wanted = genesis_display_wanted;
     s_backend[0] = 0;
-    if (hd_scale > 1) {
+    if (wanted && !strcmp(wanted, kDrivers[1])) {
+        kDrivers[1] = kDrivers[0]; /* Direct3D 12 before Vulkan */
+        kDrivers[0] = wanted;
+    }
+    const int wanted_plain = wanted && strcmp(wanted, kDrivers[0]) != 0; /* no GPU device, so no shader */
+    if (hd_scale > 1 && (!wanted || !strcmp(wanted, "opengl"))) {
         /* (the player's choice: Graphics > Resolution scale above 1 draws through OpenGL; no shader there) */
         renderer = genesis_hd_create_renderer(window, 0, hd_scale);
         if (renderer) {
@@ -68,7 +75,12 @@ SDL_Renderer *genesis_display_create_renderer(SDL_Window *window, int vsync, uns
                     hd_scale, SDL_GetError());
         }
     }
-    const char *asked = getenv("SDL_RENDER_DRIVER");
+    if (!renderer && wanted_plain) {
+        renderer = SDL_CreateRenderer(window, wanted);
+        if (renderer) set_backend(SDL_GetRendererName(renderer));
+        fprintf(stderr, "[VIDEO] renderer %s asked for: %s\n", wanted, renderer ? "in use" : SDL_GetError());
+    }
+    const char *asked = wanted ? NULL : getenv("SDL_RENDER_DRIVER");
     if (!renderer && asked && *asked) {
         /* (the environment names a renderer, as the headless refine run does: SDL's own pick honours it) */
         renderer = SDL_CreateRenderer(window, NULL);
