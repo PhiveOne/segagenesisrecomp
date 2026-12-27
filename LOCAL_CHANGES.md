@@ -1917,3 +1917,8 @@ Local change. This project is PolyForm Noncommercial, which GPL code cannot be c
 - `runner/video/genesis_display.c` and `dragdrop/Recompile Genesis ROM.bat` were written by PhiveOne, who provides them
   here under this project's license.
 - The performance overlay's MIT notices (Super3D, Savage Wind) are in `licenses/perf-overlay-MIT.md`.
+
+## "Smooth picture" left the pause menu (2026-12-27)
+
+GRAPHICS > Shader > Smooth does the same, so the row is gone (`runner/pause_menu.c/.h`, `main.c`). With the shader off the pixels are sharp, the
+default until now. `[video] linear_filter` is read and written only in builds with the recomp-ui launcher (`RECOMP_LAUNCHER`), which still offers it.

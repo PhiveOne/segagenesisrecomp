@@ -180,7 +180,9 @@ int app_config_load(const char *path)
                 int fs = atoi(val);
                 g_app_config.fullscreen = (fs < 0) ? 0 : (fs > 2) ? 2 : fs;
             }
+#if RECOMP_LAUNCHER   /* Local change: only the recomp-ui launcher still offers it (the pause menu: Shader > Smooth) */
             else if (!strcmp(key, "linear_filter"))    g_app_config.linear_filter    = atoi(val);
+#endif
             else if (!strcmp(key, "internal_scale")) {
                 int scale=atoi(val);g_app_config.internal_scale=scale>=1&&scale<=64?scale:1;
             }
@@ -350,7 +352,9 @@ int app_config_save(const char *path)
     fprintf(f, "[video]\n");
     fprintf(f, "window_scale = %d\n",     g_app_config.window_scale);
     fprintf(f, "fullscreen = %d\n",       g_app_config.fullscreen);
+#if RECOMP_LAUNCHER
     fprintf(f, "linear_filter = %d\n",    g_app_config.linear_filter);
+#endif
     fprintf(f, "internal_scale = %d\n",   g_app_config.internal_scale);
     fprintf(f, "integer_scale = %d\n",    g_app_config.integer_scale);
     fprintf(f, "widescreen = %d\n",       g_app_config.widescreen);

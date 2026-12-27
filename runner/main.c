@@ -480,7 +480,8 @@ static int s_frame_texture_filtered = 0; /* actual SDL texture scale mode */
 
 /* Local change (SDL3, 2026-12-24): Graphics > Shader (video/genesis_display.c). The shader rebuilds sharp or
  * smooth pixels itself from bilinear samples (as in pcenginerecomp), so with a shader on the game's texture
- * filters linearly; otherwise Graphics > Smooth picture decides. */
+ * filters linearly; otherwise the pixels are sharp
+ * (linear_filter is the recomp-ui launcher's; Smooth picture left the menu 2026-12-27: Shader > Smooth does it). */
 static void genesis_display_configure_from_app(void)
 {
     GenesisShaderSettings c;
@@ -3331,7 +3332,6 @@ int pause_menu_host_get(PauseMenuId id)
     case PM_MENU_OPACITY:   return g_app_config.menu_opacity;
     case PM_MOUSE_HIDE:     return g_app_config.mouse_hide;   /* Local change */
     case PM_INTEGER_SCALE:  return g_app_config.integer_scale;
-    case PM_LINEAR_FILTER:  return g_app_config.linear_filter;
     case PM_SHADER:            return g_app_config.shader;   /* Local change (SDL3) */
     case PM_SHADER_SCANLINE:   return g_app_config.shader_scanline;
     case PM_SHADER_MASK:       return g_app_config.shader_mask;
@@ -3407,10 +3407,6 @@ int pause_menu_host_set(PauseMenuId id, int v)
     case PM_INTEGER_SCALE:
         g_app_config.integer_scale = v != 0;
         if (s_pm_renderer) SDL_RenderSetIntegerScale(s_pm_renderer, v ? SDL_TRUE : SDL_FALSE);
-        return 1;
-    case PM_LINEAR_FILTER:
-        g_app_config.linear_filter = v != 0;
-        frame_scale_apply(s_pm_texture);   /* Local change (SDL3): the shader may keep it linear */
         return 1;
     /* Local change (SDL3, 2026-12-24): Graphics > Shader and the Shader settings page */
     case PM_SHADER:
@@ -4652,7 +4648,7 @@ int main(int argc, char *argv[])
     s_video_texture = &texture;
     GenesisHdGpu *hd_gpu=NULL;
     int hd_checked=0;
-    frame_scale_apply(texture);   /* Local change (SDL3): Smooth picture, or linear under the shader */
+    frame_scale_apply(texture);   /* Local change (SDL3): linear under the shader */
     /* Created lazily at the exact peer-view dimensions. An isolated texture
      * prevents linear filtering from sampling across the stacked split edge. */
     SDL_Texture *peer_view_texture = NULL;
