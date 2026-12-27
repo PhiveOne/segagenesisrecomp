@@ -589,6 +589,9 @@ def common_notices(stage: Path, roots: dict) -> None:
         'clowncommon': 'runner/external/clowncommon/LICENCE.txt',
         'minicoro': 'runner/external/minicoro/LICENSE',
         'SDL3': 'tools/release/licenses/SDL3.txt',   # Local change: the runner is SDL3 (2026-12-24)
+        'pcenginerecomp': 'licenses/pcenginerecomp-MIT.md',   # Local change: display shader, overlay font, overlay
+        'Adafruit-GFX': 'licenses/Adafruit-GFX.md',
+        'perf-overlay': 'licenses/perf-overlay-MIT.md',
         'recomp-net': 'external/recomp-net/LICENSE',
         'rbengine': 'external/rbengine/LICENSE',
         'm68k-recomp-core': 'external/m68k-recomp-core/LICENSE',

@@ -270,7 +270,9 @@ class SegaCDInputAuditTests(unittest.TestCase):
 ENGINE_NOTICES = (
     'tools/release/licenses/GCC-GPL-3.0.txt', 'tools/release/licenses/GCC-Runtime-Exception-3.1.txt',
     'runner/external/ymfm/LICENSE', 'runner/external/superzazu/LICENSE', 'runner/external/clowncommon/LICENCE.txt',
-    'runner/external/minicoro/LICENSE', 'tools/release/licenses/SDL3.txt', 'external/recomp-net/LICENSE',
+    'runner/external/minicoro/LICENSE', 'tools/release/licenses/SDL3.txt',
+    'licenses/pcenginerecomp-MIT.md', 'licenses/Adafruit-GFX.md', 'licenses/perf-overlay-MIT.md',
+    'external/recomp-net/LICENSE',
     'external/rbengine/LICENSE', 'external/m68k-recomp-core/LICENSE', 'external/z80-recomp-core/LICENSE',
     'external/shared-cores/recomp-persistence-core/third_party/zlib/LICENSE',
     'tools/release/licenses/OFL-1.1.txt', 'tools/release/licenses/CC-BY-SA-4.0.txt')

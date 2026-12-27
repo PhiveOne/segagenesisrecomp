@@ -17,6 +17,8 @@ Those retired oracle components exist only in Git history.
 | **MinGW-w64 runtime and winpthreads** (Windows releases) | C runtime startup/support linked into every Windows executable and DLL; `libwinpthread-1.dll` threading runtime | MinGW-w64 runtime terms (ZPL-2.1 and notice-preserving permissive licences); winpthreads MIT AND BSD-3-Clause-Clear | <https://www.mingw-w64.org/> |
 | **SDL3** (`.local/sdl3`, MinGW build; Local change 2026-12-24: the runner moved from SDL2) | Windowing, input, rendering (Vulkan / Direct3D 12 through SDL_GPU), and audio delivery | zlib | <https://libsdl.org> |
 | **pcenginerecomp display shader** (`runner/video/shaders/display.hlsl`, `runner/video/genesis_display_shader.h`, `tools/build_display_shader.py`, the shader and picture-effect parts of `runner/video/genesis_display.c`; Local change 2026-12-24) | Graphics > Shader and its Shader settings page | MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors | `C:\agent\pcenginerecomp` |
+| **Adafruit_GFX font** (`runner/overlay_font5x7.h`; Local change 2026-12-26) | The performance overlay's and toasts' 5x7 font | BSD-2-Clause, Copyright (c) 2012 Adafruit Industries | <https://github.com/adafruit/Adafruit-GFX-Library> |
+| **Super3D 0.7.0 metrics panel** (`runner/perf_overlay.{c,h}`, ported to a software-drawn card; Local change) | The performance overlay | MIT, Copyright (c) 2026 vfjoo888; itself modelled on Savage Wind's (MIT, Copyright (c) 2026 Revivedx and the Savage Wind Recomp contributors, and Peiikai) | `licenses/perf-overlay-MIT.md` |
 | **zlib 1.3.1** (`external/shared-cores/recomp-persistence-core/third_party/zlib/`) | Save-slot snapshot compression; built static when no system zlib is found | zlib | <https://zlib.net> |
 | **tomlc99** (`recompiler/src/toml.{c,h}`) | TOML parsing for game configuration and preloaded mod metadata | MIT | <https://github.com/cktan/tomlc99> |
 | **recomp-net** (`external/recomp-net/`) | Optional netplay transport and lobby support | MIT | <https://github.com/TechnicallyComputers/recomp-net> |
@@ -33,6 +35,8 @@ License texts are retained with the vendored or submodule sources:
 - `licenses/SDL3.md` (also `tools/release/licenses/SDL3.txt` for release packages); the SDL2 sources in
   `external/SDL2` and `runner/external/SDL2` are no longer built by the runner
 - `licenses/pcenginerecomp-MIT.md`
+- `licenses/Adafruit-GFX.md`
+- `licenses/perf-overlay-MIT.md`
 - `external/shared-cores/recomp-persistence-core/third_party/zlib/LICENSE`
 - the MIT notice embedded at the top of `recompiler/src/toml.c` and `toml.h`
 - `external/recomp-net/LICENSE`

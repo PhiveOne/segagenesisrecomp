@@ -10,7 +10,7 @@
  * of the last 3600 (about a minute), from which the lows and the hitch count
  * are taken. Ported from capcomcps1recomp's runtime/host/perf_overlay.cpp
  * (itself after Super3D's metrics panel, MIT, Copyright (c) 2026 vfjoo888),
- * drawn here with the family's 5x7 dot font (overlay_font5x7.h; Local change 2026-12-24).
+ * drawn here with a 5x7 dot font (overlay_font5x7.h; Local change 2026-12-24).
  *
  * Host presentation only: it reads host clocks, never guest state, and adds
  * no I/O to the frame except a rate-limited stderr line on a hitch.

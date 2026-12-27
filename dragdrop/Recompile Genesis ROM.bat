@@ -1,7 +1,7 @@
 @echo off
 rem Drop a Genesis / Mega Drive ROM on this file (several at once work too). The game is made in .local\ports.
 rem From a terminal, set RECOMP_NOPAUSE=1 first and it does not wait for a key at the end.
-rem License: GPL-3.0-or-later (written for these projects, 2026-12-26).
+rem License: this project's, LICENSE.md (written by PhiveOne, 2026-12-26).
 setlocal DisableDelayedExpansion
 title Genesis recompiler
 set "TOOL=%~dp0genesis_dragdrop.py"

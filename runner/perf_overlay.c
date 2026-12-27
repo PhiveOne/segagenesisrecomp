@@ -8,7 +8,7 @@
  * lines at 16.7 and 33.3 ms, and a histogram of the last minute, on a
  * translucent rounded card in Super3D's dark "Cobalt" colours. Drawn in
  * software, so it needs no ImGui. Local change (2026-12-24, owner: "Use the family's 5x7 font for the performance
- * overlay"): the family's 5x7 dot font (overlay_font5x7.h), its mixed-case row names and its sizes
+ * overlay"): a 5x7 dot font (overlay_font5x7.h; Adafruit_GFX's since 2026-12-26), its mixed-case row names and its sizes
  * (C:\agent\RUNNER_MENUS.md section 10), in place of the runner's 8x8 capitals. */
 #include "perf_overlay.h"
 

@@ -1906,3 +1906,14 @@ generated C or b/ tree, so UPDATE_RUNNERS.bat skipped them all.
 - A save state (native_save_N.bin) holds host addresses and loads only in the program that wrote it, so any update makes it
   unusable. Games that have one are held back and listed; `UPDATE_RUNNERS.bat all` updates them too.
 - The batch file is CRLF in the working copy: with LF, cmd.exe can miss a label ("cannot find the batch label specified").
+
+## Licensing: no GPL code in this fork (2026-12-26)
+
+Local change. This project is PolyForm Noncommercial, which GPL code cannot be combined with.
+
+- `runner/overlay_font5x7.h` held the glyph table of recomp-common's `text.h` (GPL-3.0-only). It now holds Adafruit_GFX's
+  classic 5x7 font (BSD-2-Clause, `licenses/Adafruit-GFX.md`): the same cell and line, 41 of the 95 characters drawn a
+  little differently (`A`, `M`, `2` and `3` among them). This replaces what the 5x7 font section above says of its origin.
+- `runner/video/genesis_display.c` and `dragdrop/Recompile Genesis ROM.bat` were written by PhiveOne, who provides them
+  here under this project's license.
+- The performance overlay's MIT notices (Super3D, Savage Wind) are in `licenses/perf-overlay-MIT.md`.
