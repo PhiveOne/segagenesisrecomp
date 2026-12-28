@@ -1922,3 +1922,17 @@ Local change. This project is PolyForm Noncommercial, which GPL code cannot be c
 
 GRAPHICS > Shader > Smooth does the same, so the row is gone (`runner/pause_menu.c/.h`, `main.c`). With the shader off the pixels are sharp, the
 default until now. `[video] linear_filter` is read and written only in builds with the recomp-ui launcher (`RECOMP_LAUNCHER`), which still offers it.
+
+## Fixed: Reset game could crash while a V-int handler waited at a frame (2026-12-28)
+
+`glue_rb_exec_load` (`runner/glue.c`) now calls `svc_abandon` before it restores the game fiber. A handler waiting in
+`svc_slice_check` is not part of a snapshot, so it resumed inside the restored machine with a cleared stack pointer and the
+instruction watchdog ended the game. Rewind and execution-image states load through the same function. See `KNOWN_ISSUES.md`.
+
+## Black frames before the game's first one (2026-12-28)
+
+- `runner/main.c`, `warm_up`: 20 black frames at the game's rate (a third of a second) before the main loop, after the pacing's
+  vsync is set. A new swap chain stalls once for 25-50 ms at about its sixth present; the game now starts after it. Left out
+  of benchmark, capture, hidden, uncapped and turbo runs. No emulation runs meanwhile, so frames and hashes are unchanged.
+- `runner/perf_overlay.c`: a hitch log line is written with one `fwrite`. stderr is unbuffered, and a write per character can
+  hold the next frame up.

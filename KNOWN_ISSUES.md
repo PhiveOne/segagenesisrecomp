@@ -9,6 +9,12 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ## Open
 
+### Sonic 2 did not close once when its window was closed by a test (28 Dec 2026): not reproduced
+
+- One windowed start of Sonic The Hedgehog 2 (World) did not end 6 seconds after the close message and was stopped; it had
+  printed no performance summary. Its log was not kept, so it is not known whether the window was up yet. 24 more starts of
+  it, and 24 of Aero Blasters, closed within 0.3 seconds. If a port ever stays open after closing, keep its console.log.
+
 ### SDL3 runner (2026-12-24): owner playtest pending; Android, MSVC and release packaging not moved
 
 - **What changed:** the runner moved from SDL2 to SDL3 with the recomp family's rendering standard
@@ -32,6 +38,26 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
   the texture rather than the picture (the other effects work per texel and are unaffected).
 
 ## Resolved
+
+### Reset game crashed when a V-int handler was waiting at a frame (28 Dec 2026): fixed
+
+- **Symptom:** ESC > Reset game in Aero Blasters (Japan) closes the game with "instruction watchdog: 20000000 native
+  insns without yielding", frame 0, A7=$000008. The owner's log of 28 Dec; the same report of 25 Dec is in the port's
+  `last_error.log`, so it is older than the current build.
+- **Cause:** a V-int handler that runs past a frame waits on its own fiber (`svc_slice_check`). A snapshot is never taken
+  then, but one could be loaded then: the old handler resumed in the restored machine. Depends on the moment.
+- **Fix:** `glue_rb_exec_load` (`runner/glue.c`) drops the waiting handler first (`svc_abandon`). It is the path of Reset
+  game, rewind and execution-image save states.
+- **Checked (scratch builds, headless, a reset at a chosen frame, 420 frames after it):** Aero Blasters 3 of 22 resets
+  crashed before, 0 of 22 after; Gunstar Heroes 3 of 14 ended early before, 0 of 14 after; Mazin Saga 0 of 14 both ways.
+- **Result:** the owner played the rebuilt Aero Blasters: good. All 100 ports rebuilt on 28 Dec; see `LOCAL_CHANGES.md`.
+
+### One 30-46 ms hitch at frame 6 of every start (28 Dec 2026): fixed
+
+- **Cause:** a new swap chain stalls once at about its sixth present.
+- **Fix:** `warm_up` in `runner/main.c`; the hitch log line is one write. See `LOCAL_CHANGES.md`.
+- **Checked (Aero Blasters, windowed starts, one at a time):** 13 of 14 starts hitched before, 0 of 9 after.
+- **Result:** as above. After the rebuild, 9 other ports started without it (one had a single 36 ms hitch at frame 106 once).
 
 ### Dune - The Battle for Arrakis (USA): missions started with an empty map and ended at once
 

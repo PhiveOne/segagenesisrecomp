@@ -105,7 +105,12 @@ static void log_hitch(uint64_t now_ns, double ms)
     if (at > 0 && at < (int)sizeof line)
         snprintf(line + at, sizeof line - at, ") sound %.0f ms buffered%s", s_audio_ms,
                  s_dry != s_dry_seen ? ", ran dry" : "");
-    fprintf(stderr, "%s\n", line);
+    /* In one write: stderr is unbuffered, and a write per character can hold
+     * the next frame up. */
+    size_t n = strlen(line);
+    if (n > sizeof line - 2) n = sizeof line - 2;
+    line[n] = '\n';
+    fwrite(line, 1, n + 1, stderr);
 }
 
 void perf_overlay_stages(const double ms[PERF_STAGE_COUNT], double audio_ms, unsigned dry)

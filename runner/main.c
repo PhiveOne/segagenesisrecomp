@@ -2535,6 +2535,27 @@ static struct {
     const char *settings_ini, *rom_cfg_path;
 } s_launcher_ctx;
 
+/* Local change: black frames at the game's rate before its first one. A new
+ * swap chain stalls once for 25-50 ms, at about its sixth present, which would
+ * hold the game up. No emulation runs and no sound is queued meanwhile. */
+#define WARM_UP_FRAMES 20
+static void warm_up(SDL_Renderer *renderer, double fps)
+{
+    const Uint64 freq = SDL_GetPerformanceFrequency();
+    const Uint64 ticks = (Uint64)((double)freq / fps);
+    Uint64 next = SDL_GetPerformanceCounter();
+    for (int i = 0; i < WARM_UP_FRAMES; i++) {
+        SDL_PumpEvents();   /* kept for the loop; the window answers meanwhile */
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        SDL_RenderPresent(renderer);
+        next += ticks;
+        const Uint64 now = SDL_GetPerformanceCounter();
+        if (next > now) genesis_host_wait_until(next, freq);
+        else next = now;
+    }
+}
+
 /* ---- cold reset (rematch / offline Play after netplay) -------------------- */
 static uint8_t *s_cold_blob;
 static size_t   s_cold_len;
@@ -5072,6 +5093,14 @@ session_begin:;
         (benchmark_frames || runtime_measure_frames) ? benchmark_process_cpu_seconds() : 0.0;
     uint64_t benchmark_cycles_start =
         (benchmark_frames || runtime_measure_frames) ? benchmark_process_cpu_cycles() : 0;
+    /* Local change: warm_up, for a game someone is watching. The pacing's vsync
+     * is set first: changing it makes a new swap chain. */
+    if (!benchmark_frames && !runtime_measure_frames && !capture_mode && !test_hidden &&
+        !runtime_uncapped && !turbo && target_fps > 0) {
+        const int vsync = g_app_config.pacing == APP_PACING_TIMER ? 0 : original_vsync;
+        if (SDL_RenderSetVSync(renderer, vsync) == 0) presentation_vsync = vsync;
+        warm_up(renderer, target_fps);
+    }
     genesis_stage_begin();
 
     while (running) {

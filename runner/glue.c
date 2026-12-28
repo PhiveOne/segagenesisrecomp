@@ -3733,6 +3733,11 @@ int glue_rb_exec_load(const void *src, size_t len)
     memcpy(&head, i, sizeof head);
     memcpy(&n, i + sizeof head, sizeof n);
     if (len != sizeof head + sizeof n + n) return 0;
+    /* Local change: a V-int handler waiting at a frame (svc_slice_check) belongs
+     * to the machine being replaced; left alone, it resumed inside the restored
+     * one (Reset game crashed Aero Blasters). The sections after this one set the
+     * flags svc_abandon clears. */
+    svc_abandon();
     if (n) {
         if (!s_game_fiber || fiber_snapshot_load(s_game_fiber, i + sizeof head + sizeof n, n) != 0)
             return 0;
