@@ -120,6 +120,23 @@ void perf_overlay_stages(const double ms[PERF_STAGE_COUNT], double audio_ms, uns
     s_dry = dry;
 }
 
+/* Local change: the Native row, the share of the last half second's instructions that ran as compiled code, %
+ * (below 0: no row). Unsigned differences: a state loaded may set the counts back, which starts the measure again. */
+#define EXECUTION_FRAMES 30
+static double   s_native = -1;
+static uint64_t s_native_from, s_interpreted_from;
+static int      s_execution_frames;
+void perf_overlay_execution(uint64_t native, uint64_t interpreted)
+{
+    const uint64_t n = native - s_native_from, i = interpreted - s_interpreted_from;
+    const int back = (int)((n | i) >> 63);
+    if (s_execution_frames && !back && ++s_execution_frames <= EXECUTION_FRAMES) return;
+    if (s_execution_frames && !back && n + i) s_native = 100.0 * (double)n / ((double)n + (double)i);
+    s_native_from = native;
+    s_interpreted_from = interpreted;
+    s_execution_frames = 1;
+}
+
 /* Local change (SDL3): the rendering backend actually in use, for the GPU row */
 void perf_overlay_set_backend(const char *text)
 {
@@ -270,7 +287,7 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
     const float line_h = GEN_FONT5X7_LINE * dot, graph_w = roundf(300 * k), graph_h = roundf(64 * k),
                 hist_h = roundf(40 * k), radius = gen_ovl_card_radius(out_height);
 
-    Row rows[11];
+    Row rows[12];
     int n = 0;
     rows[n] = (Row){"FPS", "", "", rate_colour(fps)};
     snprintf(rows[n++].value, sizeof rows[0].value, "%.0f", fps);
@@ -291,6 +308,10 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
     if (s_dry) {
         rows[n] = (Row){"Dry", "", "times", k_warn};
         snprintf(rows[n++].value, sizeof rows[0].value, "%u", s_dry);
+    }
+    if (s_native >= 0) {   /* Local change */
+        rows[n] = (Row){"Native", "", "%", k_text};
+        snprintf(rows[n++].value, sizeof rows[0].value, "%.1f", s_native);
     }
     if (*s_pacing) {
         rows[n] = (Row){"Sync", "", "", k_dim};

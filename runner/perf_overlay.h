@@ -5,7 +5,7 @@
 
 /* Local change: the performance overlay. A small card in a corner of the
  * window with the frame rate, the frame time, the 1% and 0.1% lows, hitches
- * per minute, the game's speed, the sound buffered, the pacing mode and the GPU backend; under
+ * per minute, the game's speed, the sound buffered, the native share, the pacing mode and the GPU backend; under
  * them a graph of the last 300 frame times (0-50 ms) and a log-scale histogram
  * of the last 3600 (about a minute), from which the lows and the hitch count
  * are taken. Ported from capcomcps1recomp's runtime/host/perf_overlay.cpp
@@ -33,6 +33,11 @@ void perf_overlay_presented(uint64_t now_ns, int guest_frames, double target_hz)
 enum { PERF_STAGE_EVENTS, PERF_STAGE_EMULATE, PERF_STAGE_AUDIO, PERF_STAGE_HOST,
        PERF_STAGE_WAIT, PERF_STAGE_PRESENT, PERF_STAGE_COUNT };
 void perf_overlay_stages(const double ms[PERF_STAGE_COUNT], double audio_ms, unsigned dry);
+
+/* The instructions run so far as compiled code and by the interpreters, for the
+ * card's Native row: the share of the last half second. Called once a
+ * presented frame; never called, no row. */
+void perf_overlay_execution(uint64_t native, uint64_t interpreted);
 
 /* How frames are paced, for the card ("VRR", "VSYNC 120 HZ", "TIMER"). */
 void perf_overlay_set_pacing(const char *text);

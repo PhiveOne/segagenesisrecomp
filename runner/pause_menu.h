@@ -46,6 +46,7 @@ typedef enum PauseMenuId {
     PM_SHADER_SCANLINE, PM_SHADER_MASK,    /* the Shader settings page (genesis_display.c) */
     PM_SHADER_GRID, PM_SHADER_VIGNETTE, PM_SHADER_BRIGHTNESS, PM_SHADER_SATURATION,
     PM_SOFTNESS, PM_PERSISTENCE,
+    PM_LOAD_HOLD,                          /* Local change: States, quarters of a second */
     PM_ID_COUNT
 } PauseMenuId;
 

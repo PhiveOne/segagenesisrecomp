@@ -494,7 +494,7 @@ int genesis_local_states_overlay(const uint32_t **pixels, int *width, int *heigh
     if (s_mode == 2) {
         rect(BOX_X, BOX_Y, BOX_W, BOX_H, navy);
         rect(BOX_X, BOX_Y, BOX_W, BAR_H, orange);
-        label(BOX_X + 14, BOX_Y + 16, "SAVE STATES", gold, 2);
+        label(BOX_X + 14, BOX_Y + 16, "STATE BROWSER", gold, 2);
         label(BOX_X + 14, BOX_Y + 38, "CHOOSE A SLOT | ENTER/A/CLICK LOADS | S/X SAVES | ESC/B BACK", white, 1);
         {
             const int hot = s_hover_part == HIT_BACK;

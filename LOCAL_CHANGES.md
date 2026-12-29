@@ -1945,3 +1945,14 @@ fit in one refresh the frames it needs. `RH_VULKAN_QUEUE=1` in the environment b
 With the timer (VRR, Timer), the frame loop waits before it reads the input, all but the time the frame's work takes (`main.c`, top of the
 loop); netplay and high refresh frames keep their own timing. `runner/video/rh_vulkan.c`, `runner/main.c`, `cmake/GenesisRecompRunner.cmake`.
 The ports must be built again to have it.
+
+## One name for each setting, HOLD TO LOAD and the overlay's Native row (2026-12-29)
+
+- `runner/pause_menu.c`, `runner/local_states.c`: the menu's rows and the F7 panel's heading have the names the owner froze for all of their
+  runners (SCREEN MODE, WINDOW SCALE, INTEGER SCALING, OVERLAY POSITION, STATE BROWSER, INPUT DEVICE and so on). `settings.ini` is unchanged.
+- STATES > HOLD TO LOAD (`PM_LOAD_HOLD`; `main.c`) sets `[controller.states] load_hold`, from at once to 10 s in steps of 0.25 s. It could only
+  be set in the file before.
+- `runner/perf_overlay.c/.h`, `main.c`: a Native row, the share of the 68000's instructions that ran as compiled code over the last
+  30 frames shown (the Z80's too, once translated Z80 code has run). The counts are the ones the exit report already used.
+
+The ports must be built again to have it.

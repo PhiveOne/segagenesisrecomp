@@ -187,7 +187,8 @@ Keys are stored as SDL scancode numbers and controller bindings as
 **Load-state hold time.** `load_hold` in `[controller.states]` is how long, in
 seconds, a load-state key or button must be held before the "Loading
 State..." bar fills and the state loads. It takes a decimal number from 0 to
-10 (0 loads at once), default 1.5:
+10 (0 loads at once), default 1.5. **STATES > HOLD TO LOAD** sets it in steps of
+0.25 seconds:
 
 ```ini
 [controller.states]
@@ -242,7 +243,7 @@ software such as BetterJoy runs at 14 and would otherwise push the game off its
 core while the pad is in use. Fast forward uses the normal priority.
 
 **F10** or **GRAPHICS > PERFORMANCE OVERLAY** (`perf_overlay`) shows a card
-in the corner set by **OVERLAY CORNER** (`perf_overlay_position`: 0 top
+in the corner set by **OVERLAY POSITION** (`perf_overlay_position`: 0 top
 left, 1 top right, 2 bottom left, 3 bottom right). **Ctrl + an arrow key**
 moves it toward that side during play (Ctrl+Left, Right, Up, Down; any corner
 is one or two presses away) and saves the corner; while Ctrl is held the
@@ -253,6 +254,7 @@ to a game control. It shows:
 - the 1% and 0.1% lows and hitches per minute, over the last 3600 frames
 - game speed
 - milliseconds of sound buffered (and how often it ran dry)
+- the share of the 68000's instructions that ran as compiled code
 - the pacing mode
 - the GPU backend in use (`vulkan`, `direct3d12`, ...)
 - a graph of the last 300 frame times (0-50 ms, lines at 16.7 and 33.3 ms)
@@ -269,7 +271,7 @@ is written at exit.
 **Rendering (SDL3).** The runner is built on SDL3 and renders through Vulkan
 first, Direct3D 12 next and SDL's default renderer last, never failing to start
 over a missing graphics API; the log names each step (`[VIDEO] ...`).
-**GRAPHICS > SHADER** (`shader`: Off, Sharp, CRT, Smooth, LCD, Mono, CRT mask)
+**GRAPHICS > SHADER** (`shader`: Off, Sharp, CRT, Smooth, LCD, Monochrome, CRT with mask)
 draws the picture through pcenginerecomp's display shader, and **GRAPHICS >
 SHADER SETTINGS** sets its scanlines, mask, grid, vignette, brightness and
 saturation and the picture's softness and persistence (`shader_scanline`,

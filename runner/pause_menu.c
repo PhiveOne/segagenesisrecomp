@@ -43,14 +43,21 @@ typedef struct MenuRow {
 enum { PG_MAIN, PG_DISPLAY, PG_GRAPHICS, PG_AUDIO, PG_STATES, PG_CHEATS, PG_CONTROLS, PG_BUTTONS, PG_RAPID,
        PG_HOTKEYS, PG_SHADER, PG_COUNT };
 
-static const char *const s_fullscreen[] = {"WINDOW", "BORDERLESS", "EXCLUSIVE"};
+static const char *const s_fullscreen[] = {"WINDOWED", "BORDERLESS FULLSCREEN", "EXCLUSIVE FULLSCREEN"};
 static const char *const s_view[]       = {"NATIVE", "16:9 FIXED", "ADAPTIVE"};
 static const char *const s_res[]        = {"NATIVE", "2X", "4X", "8X", "16X", "32X", "64X"};
 static const char *const s_pacing[]     = {"VRR", "VSYNC", "TIMER"};   /* Local change */
 static const char *const s_corner[]     = {"TOP LEFT", "TOP RIGHT", "BOTTOM LEFT", "BOTTOM RIGHT"};
-static const char *const s_shader[]     = {"OFF", "SHARP", "CRT", "SMOOTH", "LCD", "MONO", "CRT MASK"};   /* Local change */
+static const char *const s_shader[]     = {"OFF", "SHARP", "CRT", "SMOOTH", "LCD", "MONOCHROME", "CRT WITH MASK"};   /* Local change */
 static const char *const s_player[]     = {"PLAYER 1", "PLAYER 2"};
-static const char *const s_device[]     = {"NOTHING", "KEYBOARD", "CONTROLLER", "BOTH"};
+static const char *const s_device[]     = {"NONE", "KEYBOARD", "CONTROLLER", "BOTH"};
+/* Local change: STATES > HOLD TO LOAD, 0 to 10 s in quarters of a second */
+static const char *const s_hold[]       = {
+    "AT ONCE", "0.25 S", "0.5 S", "0.75 S", "1 S", "1.25 S", "1.5 S", "1.75 S", "2 S", "2.25 S", "2.5 S",
+    "2.75 S", "3 S", "3.25 S", "3.5 S", "3.75 S", "4 S", "4.25 S", "4.5 S", "4.75 S", "5 S", "5.25 S", "5.5 S",
+    "5.75 S", "6 S", "6.25 S", "6.5 S", "6.75 S", "7 S", "7.25 S", "7.5 S", "7.75 S", "8 S", "8.25 S", "8.5 S",
+    "8.75 S", "9 S", "9.25 S", "9.5 S", "9.75 S", "10 S",
+};
 static const char *const s_padtype[]    = {"3-BUTTON", "6-BUTTON"};
 #define BIND_DESC "ENTER/A: PRESS A KEY OR CONTROLLER BUTTON TO BIND. DEL CLEARS. ESC CANCELS."
 #define BIND_DESC6 "6-BUTTON PADS ONLY. " BIND_DESC
@@ -70,7 +77,7 @@ static const MenuRow s_page_main[] = {
     {K_PAGE, PG_DISPLAY, "DISPLAY", "THE WINDOW, THE PICTURE'S SHAPE AND THE MENUS."},
     {K_PAGE, PG_GRAPHICS, "GRAPHICS", "SCALING, FILTERING, FRAME PACING, THE PERFORMANCE OVERLAY AND THE SHADER."},
     {K_PAGE, PG_AUDIO, "AUDIO", "SOUND ON OR OFF, AND HOW LOUD."},
-    {K_PAGE, PG_STATES, "STATES", "THE SAVE STATE BROWSER AND REWIND."},
+    {K_PAGE, PG_STATES, "STATES", "THE STATE BROWSER AND REWIND."},
     {K_PAGE, PG_CHEATS, "CHEATS", "THE GAME'S CHEATS, FROM ITS CHEAT FILE."},
     {K_PAGE, PG_CONTROLS, "CONTROLS", "KEYS, CONTROLLERS, RAPID FIRE AND HOTKEYS."},
     {K_DIVIDER},
@@ -81,27 +88,27 @@ static const MenuRow s_page_main[] = {
     END
 };
 static const MenuRow s_page_display[] = {
-    {K_CHOICE, PM_FULLSCREEN, "FULLSCREEN", "IN A WINDOW, A BORDERLESS WINDOW OVER THE WHOLE SCREEN, OR THE SCREEN'S "
+    {K_CHOICE, PM_FULLSCREEN, "SCREEN MODE", "IN A WINDOW, A BORDERLESS WINDOW OVER THE WHOLE SCREEN, OR THE SCREEN'S "
         "OWN MODE.", 0, 2, 1, s_fullscreen},
-    {K_INT, PM_WINDOW_SCALE, "WINDOW SIZE", "THE WINDOW'S SIZE, IN TIMES THE GAME'S PICTURE.", 1, 8, 1, NULL, "X"},
+    {K_INT, PM_WINDOW_SCALE, "WINDOW SCALE", "THE WINDOW'S SIZE, IN TIMES THE GAME'S PICTURE.", 1, 8, 1, NULL, "X"},
     {K_CHOICE, PM_VIEW_MODE, "VIEW MODE", "NATIVE, FIXED WIDESCREEN, OR THE WINDOW'S OWN SHAPE. WIDESCREEN NEEDS A "
         "WIDESCREEN-CAPABLE GAME.", 0, 2, 1, s_view},
-    {K_INT, PM_MENU_DIM, "GAME DIMMING", "HOW DARK THE GAME IS BEHIND THE MENU.", 0, 100, 10, NULL, "%"},
+    {K_INT, PM_MENU_DIM, "GAME DIMMING BEHIND THE MENU", "HOW DARK THE GAME IS BEHIND THE MENU.", 0, 100, 10, NULL, "%"},
     {K_INT, PM_MENU_OPACITY, "MENU OPACITY", "HOW MUCH OF THE GAME SHOWS THROUGH THE MENU.", 30, 100, 5, NULL, "%"},
-    {K_INT, PM_MOUSE_HIDE, "HIDE THE MOUSE AFTER", "IN FULLSCREEN, THE POINTER GOES AFTER THIS LONG WITHOUT MOVING.",
+    {K_INT, PM_MOUSE_HIDE, "HIDE MOUSE IN FULLSCREEN AFTER", "THE POINTER GOES AFTER THIS LONG WITHOUT MOVING.",
         1, 10, 1, NULL, " S"},
     {K_BACK},
     END
 };
 static const MenuRow s_page_graphics[] = {
-    {K_BOOL, PM_INTEGER_SCALE, "WHOLE-NUMBER SCALE", "THE PICTURE ONLY AT WHOLE MULTIPLES OF ITS SIZE (SHARP, WITH "
+    {K_BOOL, PM_INTEGER_SCALE, "INTEGER SCALING", "THE PICTURE ONLY AT WHOLE MULTIPLES OF ITS SIZE (SHARP, WITH "
         "BORDERS).", 0, 1, 1},
     {K_CHOICE, PM_RESOLUTION_SCALE, "RESOLUTION SCALE", "THE INTERNAL RENDERING RESOLUTION. APPLIES NEXT LAUNCH.",
         0, 6, 1, s_res},
     {K_CHOICE, PM_FRAME_PACING, "FRAME PACING", "VRR: THE GAME'S OWN RATE, VSYNC ON (G-SYNC/FREESYNC). VSYNC: LOCKED TO "
         "THE DISPLAY (60/120/240 HZ). TIMER: THE GAME'S RATE, VSYNC OFF.", 0, 2, 1, s_pacing},
     {K_BOOL, PM_PERF_OVERLAY, "PERFORMANCE OVERLAY", "FRAME TIMES AND SPEED IN A CORNER (F10).", 0, 1, 1},
-    {K_CHOICE, PM_PERF_POSITION, "OVERLAY CORNER", "WHERE THE PERFORMANCE OVERLAY GOES.", 0, 3, 1, s_corner},
+    {K_CHOICE, PM_PERF_POSITION, "OVERLAY POSITION", "THE CORNER THE PERFORMANCE OVERLAY GOES IN.", 0, 3, 1, s_corner},
     /* Local change (SDL3, 2026-12-24): Graphics > Shader and its page, as pcenginerecomp's pause menu has them */
     {K_CHOICE, PM_SHADER, "SHADER", "A LOOK FOR THE PICTURE.", 0, 6, 1, s_shader},
     {K_PAGE, PG_SHADER, "SHADER SETTINGS", "THE SHADER'S STRENGTHS AND THE PICTURE'S SOFTNESS."},
@@ -127,14 +134,16 @@ static const MenuRow s_page_audio[] = {
     END
 };
 static const MenuRow s_page_states[] = {
-    {K_ACTION, PM_STATES_MENU, "SAVE STATE BROWSER", "THE NINE SLOTS WITH THEIR PICTURES (F7)."},
+    {K_ACTION, PM_STATES_MENU, "STATE BROWSER", "THE NINE SLOTS WITH THEIR PICTURES (F7)."},
     {K_ACTION, PM_REWIND, "REWIND", "BACK TO A MOMENT OF THE LAST MINUTES OF PLAY (F8)."},
+    {K_CHOICE, PM_LOAD_HOLD, "HOLD TO LOAD", "HOW LONG F1-F9 OR THE LOAD BUTTON IS HELD TO LOAD: THE TIME THE BAR TAKES TO "
+        "FILL.", 0, 40, 1, s_hold},
     {K_BACK},
     END
 };
 static const MenuRow s_page_cheats[] = {
     {K_BOOL, PM_CHEATS_ENABLED, "CHEATS ON", "ALL THE CHEATS BELOW AT ONCE, EACH KEEPING ITS OWN SWITCH.", 0, 1, 1},
-    {K_ACTION, PM_CHEAT_RELOAD, "RELOAD CHEAT FILE", "READS THE CHEAT FILE AGAIN AFTER EDITING IT. SWITCHES ARE SAVED TO "
+    {K_ACTION, PM_CHEAT_RELOAD, "RELOAD CHEAT FILES", "READS THE CHEAT FILE AGAIN AFTER EDITING IT. SWITCHES ARE SAVED TO "
         "THE FILE WHEN THIS MENU CLOSES."},
     {K_CHEAT_LIST},
     {K_BACK},
@@ -142,11 +151,11 @@ static const MenuRow s_page_cheats[] = {
 };
 static const MenuRow s_page_controls[] = {
     {K_CHOICE, PM_CTRL_PLAYER, "PLAYER", "WHOSE CONTROLS THE ROWS BELOW ARE.", 0, 1, 1, s_player},
-    {K_CHOICE, PM_CTRL_DEVICE, "PLAYS WITH", "WHAT THIS PLAYER PLAYS WITH. BOTH: KEYBOARD AND CONTROLLER.", 0, 3, 1,
+    {K_CHOICE, PM_CTRL_DEVICE, "INPUT DEVICE", "WHAT THIS PLAYER PLAYS WITH. BOTH: KEYBOARD AND CONTROLLER.", 0, 3, 1,
         s_device},
     {K_CHOICE, PM_CTRL_PAD_TYPE, "PAD TYPE", "THE GENESIS PAD THIS PLAYER PLUGS IN. SOME GAMES MISBEHAVE WITH 6-BUTTON.",
         0, 1, 1, s_padtype},
-    {K_INT, PM_CTRL_DEADZONE, "STICK DEAD ZONE", "HOW FAR A STICK MOVES BEFORE IT COUNTS.", 0, 90, 5, NULL, "%"},
+    {K_INT, PM_CTRL_DEADZONE, "STICK DEADZONE", "HOW FAR A STICK MOVES BEFORE IT COUNTS.", 0, 90, 5, NULL, "%"},
     {K_PAGE, PG_BUTTONS, "BUTTONS", "THIS PLAYER'S KEY AND CONTROLLER INPUT FOR EACH CONTROL."},
     {K_PAGE, PG_RAPID, "RAPID FIRE", "BUTTONS THAT PRESS AGAIN AND AGAIN WHILE HELD."},
     {K_PAGE, PG_HOTKEYS, "HOTKEYS", "THE RUNNER'S OWN KEYS AND BUTTONS."},
@@ -182,14 +191,14 @@ static const MenuRow s_page_rapid[] = {
     END
 };
 static const MenuRow s_page_hotkeys[] = {
-    {K_BIND, PM_HOTKEY_MENU, "MENU", "OPENS THIS MENU. DELETE CLEARS THE CONTROLLER BUTTON; THE KEY THEN GOES BACK TO "
+    {K_BIND, PM_HOTKEY_MENU, "ESC MENU", "OPENS THIS MENU. DELETE CLEARS THE CONTROLLER BUTTON; THE KEY THEN GOES BACK TO "
         "ESC. " BIND_DESC},
-    {K_BIND, PM_HOTKEY_SAVE, "SAVE", "SAVES TO THE SLOT ON THE FIRST PAGE." HOTKEY_DESC},
-    {K_BIND, PM_HOTKEY_LOAD, "LOAD (HOLD)", "HOLD TO LOAD THE SLOT ON THE FIRST PAGE." HOTKEY_DESC},
+    {K_BIND, PM_HOTKEY_SAVE, "SAVE STATE", "SAVES TO THE SLOT ON THE FIRST PAGE." HOTKEY_DESC},
+    {K_BIND, PM_HOTKEY_LOAD, "LOAD STATE", "HOLD TO LOAD THE SLOT ON THE FIRST PAGE." HOTKEY_DESC},
     {K_BIND, PM_HOTKEY_FF, "FAST FORWARD", "HOLD TO RUN THE GAME FASTER, WITHOUT SOUND." HOTKEY_DESC},
     {K_BIND, PM_HOTKEY_FULLSCREEN, "FULLSCREEN", "SWITCHES BETWEEN WINDOW AND FULLSCREEN. ALT+ENTER ALSO DOES."
         HOTKEY_DESC},
-    {K_BIND, PM_HOTKEY_STATES, "BROWSER", "THE SAVE STATE BROWSER." HOTKEY_DESC},
+    {K_BIND, PM_HOTKEY_STATES, "STATE BROWSER", "THE STATE BROWSER." HOTKEY_DESC},
     {K_BIND, PM_HOTKEY_REWIND, "REWIND", "REWIND." HOTKEY_DESC},
     {K_BACK},
     END
@@ -400,7 +409,7 @@ static void run_action(const MenuRow *row)
         return;
     }
     if (id == PM_CHEAT_NONE) {
-        snprintf(s_status, sizeof s_status, "EDIT THE FILE, THEN RELOAD CHEAT FILE");
+        snprintf(s_status, sizeof s_status, "EDIT THE FILE, THEN RELOAD CHEAT FILES");
         return;
     }
     if (r == 2) close_with(PM_RESULT_RESUME);
@@ -567,7 +576,7 @@ static const char *describe(const MenuRow *sel, char *desc, size_t cap)
         const char *path = genesis_cheats_path(), *base = path;
         for (const char *p = path; *p; ++p) if (*p == '/' || *p == '\\') base = p + 1;
         if (sel->id == PM_CHEAT_NONE)
-            snprintf(desc, cap, "ADD CHEATS TO CHEATS/%s (RETROARCH .CHT FORMAT), THEN RELOAD CHEAT FILE.", base);
+            snprintf(desc, cap, "ADD CHEATS TO CHEATS/%s (RETROARCH .CHT FORMAT), THEN RELOAD CHEAT FILES.", base);
         else {
             int i = sel->id - PM_CHEAT_FIRST;
             snprintf(desc, cap, "%sCODE: %s", genesis_cheats_valid(i) ? "" : "UNUSABLE - SEE CONSOLE LOG. ",

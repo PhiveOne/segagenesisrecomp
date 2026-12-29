@@ -2478,6 +2478,19 @@ static void report_processor_instructions(const char *processor,
     if (total) fprintf(stderr, "%.6f\n", 100.0 * (double)native / total);
     else fputs("n/a\n", stderr);
 }
+/* Local change: the 68000's instructions so far, for the performance overlay's Native row. The Z80's count only once
+ * translated Z80 code has run: elsewhere all of it is interpreted, and its sound driver's waiting would swamp the 68000's. */
+static void native_instruction_totals(uint64_t *native, uint64_t *interpreted)
+{
+    *native = g_native_insn_count - g_m68ki_retired_accounted_insns;
+    *interpreted = g_m68ki_retired_accounted_insns + g_m68ki_retired_capsule_returns;
+#ifdef GENESIS_Z80_RECOMP
+    if (z80_recomp_native_steps()) {
+        *native += z80_recomp_native_steps();
+        *interpreted += z80_recomp_fallback_steps();
+    }
+#endif
+}
 static void report_native_instruction_share(void)
 {
     /* Native hooks replace guest work; neither a hook nor a dispatch is an
@@ -3353,6 +3366,7 @@ int pause_menu_host_get(PauseMenuId id)
     case PM_MENU_DIM:       return g_app_config.menu_dim;
     case PM_MENU_OPACITY:   return g_app_config.menu_opacity;
     case PM_MOUSE_HIDE:     return g_app_config.mouse_hide;   /* Local change */
+    case PM_LOAD_HOLD:      return (int)(g_app_config.load_hold * 4.0f + 0.5f);   /* Local change: quarters of a second */
     case PM_INTEGER_SCALE:  return g_app_config.integer_scale;
     case PM_SHADER:            return g_app_config.shader;   /* Local change (SDL3) */
     case PM_SHADER_SCANLINE:   return g_app_config.shader_scanline;
@@ -3425,6 +3439,7 @@ int pause_menu_host_set(PauseMenuId id, int v)
     case PM_EDGE_HUD:      g_app_config.edge_hud = v != 0; return 1;          /* stub */
     case PM_MENU_DIM:      g_app_config.menu_dim = v; return 1;
     case PM_MENU_OPACITY:  g_app_config.menu_opacity = v; return 1;
+    case PM_LOAD_HOLD:     g_app_config.load_hold = (float)(v < 0 ? 0 : v > 40 ? 40 : v) * 0.25f; return 1;   /* Local change */
     case PM_MOUSE_HIDE:    g_app_config.mouse_hide = v < 1 ? 1 : v > 10 ? 10 : v; return 1;
     case PM_INTEGER_SCALE:
         g_app_config.integer_scale = v != 0;
@@ -6229,6 +6244,9 @@ session_begin:;
             AudioHostTiming at;audio_get_host_timing(&at);
             AudioStats ast;audio_get_stats(&ast);
             perf_overlay_stages(stages,at.fill_us/1000.0,(unsigned)(at.conceal_events+ast.underrun_flushes));
+            uint64_t native_insns=0,interpreted_insns=0;   /* Local change */
+            native_instruction_totals(&native_insns,&interpreted_insns);
+            perf_overlay_execution(native_insns,interpreted_insns);
             Uint64 now=SDL_GetPerformanceCounter();
             if(!benchmark_frames && !capture_mode)
                 perf_overlay_presented((uint64_t)((double)now*1e9/(double)host_perf_freq),1,target_fps);
