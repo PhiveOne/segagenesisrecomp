@@ -1,4 +1,4 @@
-"""Build a port for every Genesis / Mega Drive cartridge in a folder (BUILD_PORTS.bat runs this).
+"""Build a port for every Genesis / Mega Drive cartridge in a folder (RECOMP_ROMS.bat runs this).
 
 Every .bin/.md/.gen/.smd file in the folder goes through `dragdrop/genesis_dragdrop.py recompile <rom>` as its own process,
 with its output in .local/build_ports/<port>.log, so several ports build at once. Each port builds in its own folder

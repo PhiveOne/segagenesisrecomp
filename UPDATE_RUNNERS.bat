@@ -4,7 +4,7 @@ rem Incrementally rebuilds the shared runner inside every Genesis port under
 rem .local\ports.  Each port's b\ tree compiles the engine's runner\ sources
 rem directly from this repo, so this recompiles only what changed - no wipe,
 rem no full rebuild, and each port's settings, saves and states are preserved.
-rem (Unlike BUILD_PORTS.bat --force, which REPLACES ports and loses their saves.)
+rem (Unlike tools\build_ports.py --force, which REPLACES ports and loses their saves.)
 rem A cleaned port (only GenesisPort.exe, rom.bin and the player's files in its
 rem folder) has no b\ tree: it is recompiled once from its rom.bin, keeping those
 rem files (genesis_dragdrop.py restore), and is a normal port from then on.

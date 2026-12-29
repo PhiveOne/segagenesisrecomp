@@ -32,9 +32,7 @@ overlay, HD rendering, the F7 save state browser and F8 rewind (with the mouse),
   local changes since 19 Dec (the state browser's mouse, the ESC menu's colours) have only been compiled (the menu's colours
   also as an offline render), never run in a game.
   Make one port (any plain 68000 cartridge) to try runner changes in a window, as the sibling projects do.
-- **One command to rebuild every port.** After a change to `runner/`, each port has to be recompiled by
-  dropping its ROM again (`recompile`, which also reruns the refine pass). Add `rebuild`, reusing each port's build
-  tree, as the siblings' `rebuild.bat` does.
+- **One command to rebuild every port.** Done: `UPDATE_RUNNERS.bat`.
 
 ## Frame time
 
