@@ -105,6 +105,7 @@ set(GENESIS_RUNNER_CORE_SOURCES
     video/genesis_raster_jobs.c
     video/genesis_hd_gpu.c
     video/genesis_display.c
+    video/rh_vulkan.c
     video/genesis_vdp.c
     video/genesis_bus.c
     video/genesis_machine.c
@@ -147,7 +148,7 @@ if(GENESIS_DEBUG_RINGS)
     list(APPEND GENESIS_RUNNER_RECONCILED_SOURCES frame_history.c)
 endif()
 # Local change (SDL3): video/genesis_display.c, the renderer chain and display shader
-list(APPEND GENESIS_RUNNER_RECONCILED_SOURCES video/genesis_raster_jobs.c video/genesis_hd_gpu.c video/genesis_display.c sound/clone_driver_runtime.c)
+list(APPEND GENESIS_RUNNER_RECONCILED_SOURCES video/genesis_raster_jobs.c video/genesis_hd_gpu.c video/genesis_display.c video/rh_vulkan.c sound/clone_driver_runtime.c)
 
 function(genesisrecomp_runner_sources out_var)
     cmake_parse_arguments(GRS "" "TRACE;REVERSE_DEBUG" "" ${ARGN})

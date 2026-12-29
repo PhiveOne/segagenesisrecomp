@@ -1936,3 +1936,12 @@ instruction watchdog ended the game. Rewind and execution-image states load thro
   of benchmark, capture, hidden, uncapped and turbo runs. No emulation runs meanwhile, so frames and hashes are unchanged.
 - `runner/perf_overlay.c`: a hitch log line is written with one `fwrite`. stderr is unbuffered, and a write per character can
   hold the next frame up.
+
+## Less input lag (2026-12-28)
+
+SDL's Vulkan renderer lets finished frames queue behind the display with vsync on; the owner felt it on a 60 Hz TV, and not on Direct3D 12.
+`rh_vulkan.c/h`, from nesrecomp's runner, makes each frame wait until it is shown (`VK_KHR_present_wait`), or gives a game whose work does not
+fit in one refresh the frames it needs. `RH_VULKAN_QUEUE=1` in the environment brings the old queue back, to compare.
+With the timer (VRR, Timer), the frame loop waits before it reads the input, all but the time the frame's work takes (`main.c`, top of the
+loop); netplay and high refresh frames keep their own timing. `runner/video/rh_vulkan.c`, `runner/main.c`, `cmake/GenesisRecompRunner.cmake`.
+The ports must be built again to have it.

@@ -4,6 +4,7 @@
 #include "video/genesis_frame_pixels.h"
 #include "video/genesis_hd_gpu.h"
 #include "video/genesis_display.h" /* Local change: SDL3 renderer chain + display shader */
+#include "video/rh_vulkan.h"      /* Local change: no frame queue on Vulkan with vsync */
 #include "video/genesis_raster_jobs.h"
 /*
  * main.c Ã¢â¬â shared SDL2 frontend for native Genesis recompilation targets.
@@ -4549,6 +4550,7 @@ int main(int argc, char *argv[])
      * button 1 like an Xbox pad's B, not button 0 for its printed A (SDL2's default). The controls and PortBox, which
      * binds by position, then agree, and a Switch Pro Controller plays the SNES layout it shares. */
     /* (SDL3: buttons are positional always; SDL2 needed SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS = "0") */
+    rh_vulkan_install();   /* Local change: before SDL loads Vulkan */
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS
                  | SDL_INIT_GAMEPAD) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -5103,15 +5105,31 @@ session_begin:;
     }
     genesis_stage_begin();
 
+    /* Local change: input read late. A frame's work, input to picture (its slowest lately), and whether the last frame
+     * was paced by the timer in the ordinary way. */
+    Uint64 input_work_ticks = 0;
+    int input_late_ok = 0;
+
     while (running) {
         if (max_frames && frame_num >= max_frames) break;
 #if GENESIS_HAS_RECOMP_NET
         if (s_offline_after_netplay && frame_num >= s_netplay_match_frames) break;
 #endif
+        /* Local change: on the timer, wait before this frame's input is read, all but the time its work takes, so that the
+         * picture holds the buttons as they were just before it is shown, not a frame earlier. */
+        Uint64 input_wait_ticks=0;
+        if(input_late_ok && frame_pacer.active) {
+            const Uint64 now=SDL_GetPerformanceCounter(),lead=input_work_ticks+perf_frequency*3/2000;
+            if(frame_pacer.next>now+lead) {
+                genesis_host_wait_until(frame_pacer.next-lead,perf_frequency);
+                input_wait_ticks=SDL_GetPerformanceCounter()-now;
+            }
+        }
+        input_late_ok=0;
         Uint64 phase_start=SDL_GetPerformanceCounter();
         Uint64 frame_start=phase_start;
         uint32_t phase_us[9]={0};
-        Uint64 pacer_wait_ticks=0;   /* Local change: timer waits, for the performance overlay */
+        Uint64 pacer_wait_ticks=input_wait_ticks;   /* Local change: timer waits, for the performance overlay */
         int vsync_lock=0;            /* Local change: refreshes per guest frame this frame */
 #define FRAME_PHASE(n) do { Uint64 now=SDL_GetPerformanceCounter(); phase_us[n]=(uint32_t)((now-phase_start)*1000000ull/host_perf_freq); phase_start=now; } while (0)
 
@@ -6056,8 +6074,25 @@ session_begin:;
             if(SDL_RenderSetVSync(renderer,want_vsync)==0)presentation_vsync=want_vsync;
         }
         Uint64 guest_deadline=SDL_GetPerformanceCounter();
+        /* Local change: a frame's work, for the input read late (top of the loop) and the frames Vulkan may let wait */
+        if(!turbo && !runtime_uncapped && target_fps>0) {
+            const Uint64 most=(Uint64)((double)perf_frequency/target_fps);
+            Uint64 work=guest_deadline-frame_start;
+            if(work>most)work=most;
+            input_work_ticks=work>input_work_ticks?work:input_work_ticks-(input_work_ticks-work)/100;
+            if(high_refresh)rh_vulkan_waiting(1);   /* (its own pictures between frames) */
+            else rh_vulkan_pace(1000.0*(double)input_work_ticks/(double)perf_frequency,1000.0/target_fps,
+                                s_host_hz>0?1000.0/s_host_hz:0,vsync_lock);
+        }
         if(turbo || runtime_uncapped || vsync_lock)frame_pacer_reset(&frame_pacer);   /* Local change: lock waits in present */
-        else guest_deadline=frame_pacer_deadline(&frame_pacer,guest_deadline);
+        else {
+            /* Local change: input read late (top of the loop); a netplay frame's timing is the session's */
+            input_late_ok=!high_refresh;
+#if GENESIS_HAS_RECOMP_NET
+            if(genesis_netplay_active())input_late_ok=0;
+#endif
+            guest_deadline=frame_pacer_deadline(&frame_pacer,guest_deadline);
+        }
         int submitted=0;
         if(high_refresh) {
             Uint64 now=SDL_GetPerformanceCounter();
