@@ -80,3 +80,4 @@ UPDATE_RUNNERS.bat
 
 # Port cleanup helper.
 Clean-Ports.ps1
+RECOMP_ROMS.bat
