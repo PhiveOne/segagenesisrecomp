@@ -3793,7 +3793,7 @@ static void pacing_update(SDL_Window *window, double target_fps, int vsync_allow
     else if (lock) snprintf(text, sizeof text, "VSYNC %d HZ", hz);
     else if (mode == APP_PACING_TIMER) snprintf(text, sizeof text, "TIMER");
     else if (mode == APP_PACING_VSYNC) snprintf(text, sizeof text, "TIMER+VSYNC");
-    else snprintf(text, sizeof text, "VRR");
+    else snprintf(text, sizeof text, "VRR %.2f HZ", target_fps); /* (the game's rate, as the sibling runners show it) */
     perf_overlay_set_pacing(text);
     if (mode != s_host_mode || hz != s_host_hz || lock != s_host_lock) {
         if (lock)

@@ -1956,3 +1956,8 @@ The ports must be built again to have it.
   30 frames shown (the Z80's too, once translated Z80 code has run). The counts are the ones the exit report already used.
 
 The ports must be built again to have it.
+
+## The overlay's Sync row shows the game's rate with VRR (2026-12-29)
+
+`runner/main.c` `pacing_update`: "VRR 59.94 HZ", as every sibling runner has it, not only "VRR". The rate is the one the frame pacer runs at.
+All 100 ports were rebuilt; each starts and draws a picture without a window. The owner has not looked at it in play yet.

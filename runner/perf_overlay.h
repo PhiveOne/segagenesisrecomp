@@ -39,7 +39,7 @@ void perf_overlay_stages(const double ms[PERF_STAGE_COUNT], double audio_ms, uns
  * presented frame; never called, no row. */
 void perf_overlay_execution(uint64_t native, uint64_t interpreted);
 
-/* How frames are paced, for the card ("VRR", "VSYNC 120 HZ", "TIMER"). */
+/* How frames are paced, for the card ("VRR 59.94 HZ", "VSYNC 120 HZ", "TIMER"). */
 void perf_overlay_set_pacing(const char *text);
 /* Local change (SDL3, family standard rule 5): the rendering backend actually in use, for the card's GPU row
  * ("vulkan", "direct3d12", or the 2D renderer's name). */
