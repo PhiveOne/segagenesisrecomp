@@ -1961,3 +1961,19 @@ The ports must be built again to have it.
 
 `runner/main.c` `pacing_update`: "VRR 59.94 HZ", as every sibling runner has it, not only "VRR". The rate is the one the frame pacer runs at.
 All 100 ports were rebuilt; each starts and draws a picture without a window. The owner has not looked at it in play yet.
+
+## Compiled steps: nothing is interpreted any more (2026-12-31)
+
+The 68000 code without a recompiled function, and all of the Z80, run in compiled steps made from the interpreters' own code.
+`docs/STEPS.md` has the design. `runner/steps`, `runner/m68k_execute.inl` (moved out of `m68k_interp.c`),
+`runner/external/superzazu/z80_execute.inl` (moved out of `z80.c`), `cmake/GenesisSteps.cmake`, `cmake/build_steps.cmake`;
+`main.c`, `z80_recomp.c` and `genesis_machine.c/h` count the steps as native. The overlay's Native row now always includes the Z80.
+
+- **Single instructions against the untouched interpreters, random state:** 2.6 million on the 68000, 4.3 million on the Z80,
+  every opcode: no difference in registers, bus accesses or cycles. A wrong cycle count planted in the reference was found.
+- **14 games, two scripted routes each, against the ports as they were:** every picture, the sound and the RAM dumps
+  identical, both processors at 100 % (Chakan had 1.4 % on the 68000, all had 0 % on the Z80). DJ Boy and Darius II, built
+  interpreter-only, are among them. Saving and loading a state in five games: identical too.
+- **Speed:** 68000 time about half in games that were mostly interpreted, Z80 time a little lower.
+
+Ports must be built again to have it (`UPDATE_RUNNERS.bat`; a game with save states is held back as always).

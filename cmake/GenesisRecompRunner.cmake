@@ -172,6 +172,8 @@ function(genesisrecomp_runner_sources out_var)
     set(${out_var} "${_list}" PARENT_SCOPE)
 endfunction()
 
+include("${CMAKE_CURRENT_LIST_DIR}/GenesisSteps.cmake")   # Local change
+
 # Build requirements the runner places on the executable that links it.
 function(genesisrecomp_runner_target target)
     get_target_property(_machine ${target} GENESIS_MACHINE)
@@ -196,6 +198,7 @@ function(genesisrecomp_runner_target target)
         return()
     endif()
     set_property(TARGET ${target} PROPERTY GENESIS_RUNNER_REQUIREMENTS ON)
+    genesisrecomp_steps_target(${target})   # Local change
     target_sources(${target} PRIVATE "${GENESIS_RUNNER_ENGINE_ROOT}/recompiler/src/toml.c")
     if(MSVC)
         # The vendored parser uses int-sized lengths; retain the frontend's

@@ -4,6 +4,7 @@
  * Z80, and our VDP, delivering V/H interrupts. Original implementation.
  */
 #include "genesis_machine.h"
+#include "../steps/genesis_steps.h"
 #include "../game_spec.h"   /* local change: console_region */
 #if GENESIS_HD_JOBS
 #include "genesis_raster_jobs.h"
@@ -699,7 +700,12 @@ void machine_z80_sync_to(uint32_t master_now)
 uint64_t machine_z80_progress(void) { return s_z80_progress; }
 uint64_t machine_z80_interpreted_instructions(void)
 {
-    return s_z80_interpreted_instructions;
+    return genesis_steps_on() ? 0 : s_z80_interpreted_instructions;
+}
+/* Local change: with the compiled steps (runner/steps) z80_step runs those. */
+uint64_t machine_z80_step_instructions(void)
+{
+    return genesis_steps_on() ? s_z80_interpreted_instructions : 0;
 }
 
 void machine_z80_sync_stats(uint64_t out[6])

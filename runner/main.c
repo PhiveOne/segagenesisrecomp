@@ -2467,6 +2467,8 @@ static int s_digest_every = -1;
 static const char *s_custom_video_cli;   /* --widescreen, if given */
 
 /* ---- exit path audit + stage split (genesis_stage.h) ----------------------- */
+#include "steps/genesis_steps.h"
+extern uint64_t g_m68k_step_returns, g_m68k_step_insns;
 static void report_processor_instructions(const char *processor,
                                          uint64_t native, uint64_t interpreted)
 {
@@ -2478,17 +2480,17 @@ static void report_processor_instructions(const char *processor,
     if (total) fprintf(stderr, "%.6f\n", 100.0 * (double)native / total);
     else fputs("n/a\n", stderr);
 }
-/* Local change: the 68000's instructions so far, for the performance overlay's Native row. The Z80's count only once
- * translated Z80 code has run: elsewhere all of it is interpreted, and its sound driver's waiting would swamp the 68000's. */
+/* Local change: both processors' instructions so far, for the performance overlay's Native row. */
 static void native_instruction_totals(uint64_t *native, uint64_t *interpreted)
 {
-    *native = g_native_insn_count - g_m68ki_retired_accounted_insns;
+    *native = g_native_insn_count - g_m68ki_retired_accounted_insns + g_m68k_step_returns;
     *interpreted = g_m68ki_retired_accounted_insns + g_m68ki_retired_capsule_returns;
 #ifdef GENESIS_Z80_RECOMP
-    if (z80_recomp_native_steps()) {
-        *native += z80_recomp_native_steps();
-        *interpreted += z80_recomp_fallback_steps();
-    }
+    *native += z80_recomp_native_steps();
+    *interpreted += z80_recomp_fallback_steps();
+#else
+    *native += machine_z80_step_instructions();
+    *interpreted += machine_z80_interpreted_instructions();
 #endif
 }
 static void report_native_instruction_share(void)
@@ -2496,14 +2498,16 @@ static void report_native_instruction_share(void)
     /* Native hooks replace guest work; neither a hook nor a dispatch is an
      * invented guest instruction. Count only instructions actually executed.
      * The historical total includes the cycle-accounted interpreter work. */
+    fprintf(stderr, "[STEPS] compiled steps %s; 68000 instructions run by them: %llu\n",
+            genesis_steps_on() ? "on" : "off", (unsigned long long)g_m68k_step_insns);
     report_processor_instructions("M68000",
-        g_native_insn_count - g_m68ki_retired_accounted_insns,
+        g_native_insn_count - g_m68ki_retired_accounted_insns + g_m68k_step_returns,
         g_m68ki_retired_accounted_insns + g_m68ki_retired_capsule_returns);
 #ifdef GENESIS_Z80_RECOMP
     report_processor_instructions("Z80", z80_recomp_native_steps(),
                                   z80_recomp_fallback_steps());
 #else
-    report_processor_instructions("Z80", 0,
+    report_processor_instructions("Z80", machine_z80_step_instructions(),
                                   machine_z80_interpreted_instructions());
 #endif
 }

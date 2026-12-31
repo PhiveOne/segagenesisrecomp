@@ -8,6 +8,7 @@
  */
 #include "z80_recomp.h"
 #include "z80_interpreter_bridge.h"
+#include "steps/genesis_steps.h"
 
 #include "game_spec.h"
 #include "video/genesis_machine.h"
@@ -79,6 +80,12 @@ void sms_dispatch_miss(uint16_t addr)
     const char* dump=getenv("GENESIS_Z80_MISS_DUMP");
     if(dump&&*dump){FILE*f=fopen(dump,"wb");if(f){fwrite(g_machine.bus.z80_ram,1,sizeof g_machine.bus.z80_ram,f);fclose(f);}}
     exit(3);
+#endif
+
+#if GENESIS_STEPS_LINKED
+    /* Local change: the compiled step for this opcode runs it (runner/steps; z80_step_no_interrupts picks it), so this
+     * is native code and no miss. step_architecture counts it. */
+    if (genesis_steps_on()) { recomp_z80_interpret_one(&g_machine.z80,&g_z80); return; }
 #endif
 
     unsigned byte = addr >> 3;

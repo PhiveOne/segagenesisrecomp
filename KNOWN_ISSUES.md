@@ -9,6 +9,19 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ## Open
 
+### Shining Force II stops on one input route (31 Dec 2026): not investigated
+
+- **Symptom:** the game ends at frame 1456 with "watchdog: 10000000 bus accesses without yield", exit code 2. Last read
+  `$FFDEF7`, SR `$2300`, stack `$000D12` / `$007212`.
+- **To reproduce:** a scripted run with varied buttons; the "long" route of `.local/steps-checks/cmp.py`. The drop tool's
+  own route does not stop.
+- **Ruled out:** the compiled steps. The program built before them, and `GENESIS_STEPS=0`, stop at the same frame.
+- **Next:** find what the loop at that point waits for in RAM, and which interrupt would write it.
+
+### Compiled steps (31 Dec 2026): owner playtest pending
+
+- Checked without a window only: 14 games, two routes each, and save and load in five. See `LOCAL_CHANGES.md`.
+
 ### Sonic 2 did not close once when its window was closed by a test (28 Dec 2026): not reproduced
 
 - One windowed start of Sonic The Hedgehog 2 (World) did not end 6 seconds after the close message and was stopped; it had

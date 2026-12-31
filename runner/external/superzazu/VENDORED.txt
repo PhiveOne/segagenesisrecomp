@@ -8,3 +8,6 @@ Local patches:
 - addw/subw explicitly select the low and high bytes passed to addb/subb.
   This is behavior-preserving and documents the intentional narrowing for
   MSVC's conversion diagnostics.
+- The timing tables, helpers and exec_opcode* functions live in
+  z80_execute.inl, their text unchanged but for the EXEC_* macros at the
+  prefixes. z80.c and the compiled steps in runner/steps include it.

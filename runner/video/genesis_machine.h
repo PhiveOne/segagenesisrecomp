@@ -98,6 +98,7 @@ uint32_t machine_z80_irq_left(void);
 void machine_z80_set_irq_left(uint32_t n);
 /* Process lifetime real interpreted instructions; excludes HALT refreshes. */
 uint64_t machine_z80_interpreted_instructions(void);
+uint64_t machine_z80_step_instructions(void);
 /* [Z80-SYNC] counters: calls, runs, cycles run, halted advances, IRQ caps,
  * Z80 cycles that passed halted (68K owned the bus / reset) inside handlers. */
 void machine_z80_sync_stats(uint64_t out[6]);

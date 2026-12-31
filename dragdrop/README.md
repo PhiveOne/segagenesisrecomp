@@ -22,7 +22,7 @@ dragdrop\
 ## Usage
 
 1. Drag one or more ROMs onto **`Recompile Genesis ROM.bat`** in Explorer.
-2. Each ROM takes about 20 seconds and shows three steps:
+2. Each ROM takes about 40 seconds (a minute more the first time) and shows three steps:
    1. **Project.** The script reads the cartridge header and the 68000
       vector table, then writes a generic game project:
       - a `game.toml`
@@ -81,9 +81,12 @@ posture, the one its Puyo Puyo and Rocket Knight Adventures bring-ups used:
 - **Heuristic discovery:** function discovery is seeded from the vector table,
   then walks calls and branches. Jump tables are walked automatically, gated
   by the recompiler's validator.
-- **Interpreter fallback:** the **Tier-3 interpreter floor** is always on. Any
-  routine discovery missed runs correctly on the runner's 68000 interpreter
-  instead of failing. Those routines are listed in `floor_coverage.toml`
+- **Compiled steps:** what discovery missed, code in RAM and the Z80 run in
+  compiled steps, one per opcode, so a port interprets nothing (`docs/STEPS.md`).
+  The first port built makes the step library, about a minute; all share it.
+- **Fallback ("Tier-3 floor"):** always on. It is what runs those steps for any
+  routine discovery missed, with the interpreter's own rules and timing.
+  Where the text below says something runs on the interpreter, it means this. Those routines are listed in `floor_coverage.toml`
   beside the executable.
 - **No guessed RAM addresses:** none are invented for the game. Only the
   stack fields come from the vector table.
@@ -102,11 +105,11 @@ and the same screens. (Landstalker's new-game scenes used to show garbage tiles
 before refine; the fallback-exit change below fixed that.)
 
 More functions means more native code. Games with little recompiled code
-(like Shinobi here) still run correctly; more of them just runs on the
-interpreter.
+(like Shinobi here) still run correctly; more of them just runs in steps,
+which are slower than recompiled functions.
 
 The refine step only learns from what its short scripted route executes. Code
-first reached later in a game still runs on the interpreter fallback and is
+first reached later in a game runs in steps and is
 listed in `floor_coverage.toml` beside the executable.
 
 **How refine chooses addresses:**
