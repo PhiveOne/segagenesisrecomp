@@ -6,7 +6,7 @@ executable with one drag and drop.
 > **On this branch** the tool builds against current upstream with most of
 > the engine fixes described below ported to it (see "Branch `local-changes`"
 > in `LOCAL_CHANGES.md`). Not ported yet: the `force_interp` flag (used by the
-> Darius II and DJ Boy ports) and a few interrupt details. `engine-changes.patch`
+> ports built interpreter-only, `INTERPRETED_GAMES` in the script) and a few interrupt details. `engine-changes.patch`
 > is the snapshot's change set against the 28 Nov engine, kept as the reference
 > for porting.
 
@@ -39,7 +39,8 @@ dragdrop\
       point its interpreter fallback had to run because discovery missed it.
       Those addresses go into `game\refine.discovery.toml`, which `game.toml`
       lists under `discovery_files`, and the game is rebuilt with them
-      recompiled. Pass `--no-refine` to skip this step.
+      recompiled. This is repeated up to three times, as long as the new
+      functions lead to more. Pass `--no-refine` to skip this step.
 3. When it says `Done`, open the port folder and double-click **`Play.bat`**.
 
 Dropping the same ROM again **replaces** its port folder.
@@ -111,6 +112,17 @@ which are slower than recompiled functions.
 The refine step only learns from what its short scripted route executes. Code
 first reached later in a game runs in steps and is
 listed in `floor_coverage.toml` beside the executable.
+
+### Code discovery
+
+| | How code is found |
+|---|---|
+| Default | From the vector table through branches, calls and jump tables, and what the refine runs executed |
+| `--thorough` | That, and a search of the whole image: tables of addresses, routines behind the end of routines, calls from code not reached yet, and what looks like code |
+
+`RECOMP_ROMS.bat -- --thorough`, or `python dragdrop\genesis_dragdrop.py recompile "Game.md" --thorough`. It sets
+`thorough_discovery = true` in `game.toml`. A guess is kept only if everything it leads to can be code too. Over 142 cartridges it gives about
+three times as much code, so the program is larger and takes longer to build. What neither finds runs in steps, so a port is complete both ways.
 
 **How refine chooses addresses:**
 - **Floor coverage:** used, except entries the runner marks as interior labels

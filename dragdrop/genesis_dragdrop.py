@@ -53,10 +53,19 @@ BUILD_JOBS = int(os.environ.get('GENESIS_BUILD_JOBS', '').strip() or 0) or max(2
 GENERATOR = "Ninja"   # the framework builds Windows ports with MinGW GCC/G++ and Ninja
 # Cartridges (by CRC32) built as the engine's interpreter-only LLE program
 # (GENESIS_EXECUTION_PROFILE=lle). Their whole game runs in interrupt handlers
-# that switch tasks, which recompiled code's native call stack cannot follow;
-# see the "interrupts in the interpreter-only build" entry in LOCAL_CHANGES.md.
+# that switch tasks, or they call their system through A-line or F-line
+# exceptions; recompiled code's native call stack cannot follow either. See
+# "interrupts in the interpreter-only build" and "A-line and F-line exceptions"
+# in LOCAL_CHANGES.md.
 INTERPRETED_GAMES = {
     0x25DFE62A: "Darius II (Japan): V-int task scheduler",
+    0xF1E22F43: "Sagaia (USA), Darius II overseas: the same",
+    0xF6B6A9D8: "Heavy Nova (USA): calls its system with F-line instructions",
+    0x2B75B52F: "Star Cruiser (Japan): calls its system with A-line instructions",
+    0xD757F924: "Twinkle Tale (Japan): F-line instructions",
+    0xCE36E6CC: "Kid Chameleon (USA, Europe): task scheduler, a stack for each task",
+    0xC24BC5E4: "Wonder Boy III - Monster Lair (Japan, Europe): the same",
+    0x45A50F96: "Wonder Boy V - Monster World III (Japan, Korea): tasks that suspend themselves",
     0x202ABAA8: "DJ Boy (Japan): handlers resume tasks by rewriting the exception frame",
 }
 # Cartridges (by CRC32) whose own boot ROM runs before the game and leaves work
@@ -229,18 +238,23 @@ JAPAN_TAGS = {"japan", "j", "jp", "jpn"}
 OVERSEAS_TAGS = {"usa", "u", "us", "europe", "e", "eu", "world", "w", "brazil", "b",
                  "korea", "k", "australia", "a", "canada", "france", "germany", "spain",
                  "italy", "uk", "sweden", "netherlands"}
+AMERICA_TAGS = {"usa", "u", "us", "world", "w", "brazil", "b", "canada", "america"}
 
 
 def console_region(stem):
     """The console a dump was sold for, from its file name's region tag: "J"
     (Japanese), "U" (overseas), or None when the name has no tag or lists both
-    markets. The cartridge header's region field is sometimes wrong (Atomic
+    markets. Japan with Europe or Korea but not America is "J": the overseas
+    console is an American one, which Bare Knuckle II (Japan, Europe) refuses. The cartridge header's region field is sometimes wrong (Atomic
     Robo-Kid (Japan) says "U" and shows no story text on an overseas console)."""
-    japan = overseas = False
+    japan = overseas = america = False
     for group in re.findall(r"\(([^()]*)\)", stem):
         for word in re.split(r"\s*,\s*", group.strip().lower()):
             japan |= word in JAPAN_TAGS
             overseas |= word in OVERSEAS_TAGS
+            america |= word in AMERICA_TAGS
+    if japan and not america:
+        return "J"
     if japan != overseas:
         return "J" if japan else "U"
     return None
@@ -307,7 +321,7 @@ def write_project(port, rom_name, h):
 [game]
 output_prefix = "{PREFIX}"
 jump_table_autodiscovery = true
-
+{"thorough_discovery = true" if h.get("thorough") else ""}
 [ram_layout]
 game_mode      = 0x000000
 vint_runcount  = 0x000000
@@ -465,7 +479,7 @@ def sdl3_port(port_dir):
 
 
 # ------------------------------------------------------------------ recompile
-def recompile(rom, refine_pass=True):
+def recompile(rom, refine_pass=True, thorough=False):
     rom = Path(rom).resolve()
     if not rom.is_file():
         raise SystemExit(f"Not a file: {rom}")
@@ -479,6 +493,7 @@ def recompile(rom, refine_pass=True):
     data, kind = load_rom(rom)
     h = header(data, name=rom.stem)
     h["console"] = console_region(rom.stem)
+    h["thorough"] = thorough
     slug = slugify(rom.stem)
     port = PORTS / slug
     say(f"ROM: {rom.name}  ({h['size']} bytes, {kind}, CRC32 {h['crc32']:08X})")
@@ -534,11 +549,15 @@ def make_port(port, rom, data, kind, h, refine_pass=True):
     if refine_pass:
         say(f"Step 3/{steps + 1}: refine - running a scripted headless boot and recompiling the "
             "code the interpreter fallback had to run...")
-        refined = refine(port, exe, seeds, h["size"])
-        if refined:
-            say(f"  {len(refined)} executed entry points added (game/{REFINE_FILE}); rebuilding...")
+        # What one run reaches through new code only shows in the next one (Local change: was a single pass).
+        for _ in range(REFINE_PASSES):
+            added = refine(port, exe, seeds + refined, h["size"], refined)
+            if not added:
+                break
+            refined = sorted(refined + added)
+            say(f"  {len(added)} executed entry points added (game/{REFINE_FILE}); rebuilding...")
             cmake_build(port, build, log, configure=False)
-        else:
+        if not refined:
             say("  nothing to add")
 
     gen = build / "generated" / PREFIX
@@ -598,7 +617,7 @@ def original_rom(port, data):
     return None
 
 
-def restore(port_dir):
+def restore(port_dir, thorough=False):
     """Recompile a cleaned port beside its old program, then move the player's files to the new one. The old program stays
     playable until the new one is built and has run the scripted boot; a failure leaves the port as it was."""
     port = Path(port_dir).resolve()
@@ -622,6 +641,7 @@ def restore(port_dir):
         say(f"  NOTE: the original ROM file was not found; region from the folder's name: {words or 'none, the header is used'}")
     h = header(data, name=name)
     h["console"] = console_region(name)
+    h["thorough"] = thorough
 
     def drop_project():
         for item in PROJECT_ITEMS:
@@ -727,7 +747,10 @@ def boot_run(exe):
                           cwd=exe.parent, env=env, capture_output=True, timeout=600)
 
 
-def refine(port, exe, seeds, rom_size):
+REFINE_PASSES = 3
+
+
+def refine(port, exe, seeds, rom_size, before=()):
     """Run the built port headless through BOOT_SCRIPT and turn the runner's own
     executed-code evidence into discovery seeds: Tier-3 floor coverage (code the
     interpreter ran because discovery missed it) and floor-unsafe misses (code
@@ -761,7 +784,7 @@ def refine(port, exe, seeds, rom_size):
         "# Each address is an entry the runner's Tier-3 interpreter floor had to run (or\n"
         "# could not hand back) because static discovery missed it. Merged into this\n"
         "# game's discovery through game.toml [game].discovery_files.\n"
-        "[functions]\nextra = [\n" + "".join(f"  0x{a:06X},\n" for a in new) + "]\n",
+        "[functions]\nextra = [\n" + "".join(f"  0x{a:06X},\n" for a in sorted([*before, *new])) + "]\n",
         encoding="utf-8", newline="\n")
     toml_path = port / "game" / "game.toml"
     text = toml_path.read_text(encoding="utf-8")
@@ -794,13 +817,16 @@ def main():
     m.add_argument("port_dir")
     c = sub.add_parser("restore", help="recompile a cleaned port from its own rom.bin, keeping the player's files (Local change)")
     c.add_argument("port_dir")
+    for s in (r, c):
+        s.add_argument("--thorough", action="store_true",
+                       help="also search the whole image for code that nothing known leads to (see README.md, Code discovery)")
     args = parser.parse_args()
     if args.cmd == "recompile":
-        recompile(args.rom, refine_pass=not args.no_refine)
+        recompile(args.rom, refine_pass=not args.no_refine, thorough=args.thorough)
     elif args.cmd == "sdl3-port":
         sys.exit(sdl3_port(args.port_dir))
     elif args.cmd == "restore":
-        sys.exit(restore(args.port_dir))
+        sys.exit(restore(args.port_dir, args.thorough))
     else:
         sys.exit(play(args.port_dir, args.extra))
 

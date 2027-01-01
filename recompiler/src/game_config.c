@@ -11,6 +11,9 @@
  *     vblank_yield_addr  = 0x002998        # optional
  *     allow_68020_branch = false
  *     jump_table_autodiscovery = false
+ *     thorough_discovery = false           # Local change: also search the
+ *                                          # whole image for code nothing known
+ *                                          # leads to (thorough_search.h)
  *     discovery_files    = ["sonic2.discovery.toml"]   # merged in
  *
  *     [functions]
@@ -385,6 +388,7 @@ bool game_config_load(GameConfig *cfg, const char *path) {
         cfg->vblank_yield_addr        = toml_u32_or(game, "vblank_yield_addr", 0);
         cfg->allow_68020_branch       = toml_bool_or(game, "allow_68020_branch", false);
         cfg->jump_table_autodiscovery = toml_bool_or(game, "jump_table_autodiscovery", false);
+        cfg->thorough_discovery       = toml_bool_or(game, "thorough_discovery", false);
         cfg->function_aliases         = toml_bool_or(game, "function_aliases", false);
         cfg->runtime_table_promotions = toml_bool_or(game, "runtime_table_promotions", false);
 

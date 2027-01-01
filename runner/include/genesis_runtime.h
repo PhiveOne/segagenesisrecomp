@@ -158,6 +158,10 @@ void genesis_stop_until_interrupt(uint16_t sr_imm);
 void genesis_rte_signal(void);
 int m68k_trap_exception(uint8_t vec, uint32_t return_pc);
 int genesis_skipped_return_slots(int bytes);
+int genesis_unlk_callers(uint32_t sp);   /* Local change */
+extern uint32_t g_return_slot;           /* Local change: where the last call put its return address */
+/* At a routine's entry: where its return address is, or an odd address when it was not entered by a call. */
+static inline uint32_t genesis_return_slot(void) { return g_cpu.A[7] == g_return_slot ? g_return_slot : 1u; }
 int genesis_rts_to_pushed_code(void);
 int genesis_code_addr(uint32_t addr);
 void genesis_run_pushed_continuations(uint32_t slot);

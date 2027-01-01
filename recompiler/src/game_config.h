@@ -263,6 +263,10 @@ typedef struct {
      * Manual jump_table directives are always honored regardless of
      * this flag. Default: false. */
     bool           jump_table_autodiscovery;
+    /* When true, function_finder also searches the whole image for code that no
+     * known code leads to (thorough_search.h). Its guesses become functions, so
+     * it is a choice, not a default: a wrong one costs size. Default: false. */
+    bool           thorough_discovery;
     /* Opt-in shared-body treatment for branch-proven overlapping callable
      * entries. Disabled by default until a game's runtime regression suite
      * validates its candidate alias set. The analyzer still reports candidates

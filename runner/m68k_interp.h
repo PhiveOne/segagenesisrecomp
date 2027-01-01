@@ -120,6 +120,10 @@ extern uint64_t g_m68ki_retired_capsule_returns;
 extern int g_m68ki_rte_exit;
 extern int g_m68ki_exit_rte;
 
+/* Local change: 1 when `pc` directly follows a JSR or BSR (runner/glue.c). */
+int glue_return_follows_jsr(uint32_t pc);
+int glue_return_slots(uint32_t lo, uint32_t hi);   /* return addresses on the stack between two values of A7 */
+
 /* Coverage discovery: the distinct JSR/BSR/JMP targets traversed during the
  * last m68k_interp_run() — i.e. the missed function's call/jump subtree. The
  * coverage-manifest layer records these as new leads: because the interpreter
@@ -129,6 +133,12 @@ extern int g_m68ki_exit_rte;
 #define M68KI_MAX_DISCOVER 512
 extern uint32_t g_m68ki_discover[M68KI_MAX_DISCOVER];
 extern int      g_m68ki_discover_count;
+/* Local change: every such target since the program began, and the entries
+ * noted with m68ki_lead; m68ki_leads_drop forgets those of a run that was
+ * declined, as it may not have been code. */
+void m68ki_lead(uint32_t addr);
+void m68ki_leads_drop(uint32_t entry);
+void m68ki_leads_each(void (*each)(uint32_t addr));
 
 /* Guard ceiling on a single m68k_interp_run() (anti-runaway). Tunable. */
 #ifndef M68KI_INSN_GUARD

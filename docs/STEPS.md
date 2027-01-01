@@ -20,5 +20,5 @@ anything found it before. Recompiled functions are used first, as before; they a
   and invalid words), and an instruction supplied by an interrupting device in Z80 interrupt mode 0, which the
   Genesis does not use.
 - **Reports:** the Native row and `[NATIVE-SHARE]` count steps as native and now include the Z80. `[STEPS]` says how many
-  68000 instructions were steps. The `floor_coverage.toml` lists are written as before, so refine still finds code to recompile.
+  68000 instructions were steps. The `floor_coverage.toml` lists are written as before, so refine still finds code to recompile. Since 2027-01-01 they also hold the code of a run that had not returned when the program ended.
 - `M68kStepRecomp` (M68K_STEP_MODULES.md) is something else: it compiles one given program image, with its own timing.

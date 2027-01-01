@@ -231,6 +231,53 @@ void gbus_init(GenesisBus *b, GVDP *vdp)
     b->z80_busreq = 0;
 }
 
+/* Local change: serial EEPROM (Xicor X24C01, 128 bytes). A START (data falls
+ * while the clock is high) begins a transfer; the first byte is the address in
+ * bits 7-1 and 1 for a read in bit 0. Written bytes follow within a page of
+ * four; read bytes follow for as long as the console acknowledges them. Each
+ * byte has a ninth clock, in which the receiver pulls the data low. Wonder Boy
+ * V - Monster World III waits at its title for an answer. */
+enum { EEPROM_SIZE = 128, EE_IDLE = 0, EE_ADDRESS, EE_WRITE, EE_READ };
+static int base_is_eeprom(uint32_t start) { return (start & ~1u) == 0x200000u; }
+static void gbus_eeprom_write(GenesisBus *b, uint8_t v)
+{
+    const uint8_t sda = v & 1u, scl = (v >> 1) & 1u;
+    if (scl && b->ee_scl) {
+        if (b->ee_sda && !sda) {                       /* START */
+            b->ee_state = EE_ADDRESS; b->ee_bits = 0; b->ee_shift = 0; b->ee_out = 1;
+        } else if (!b->ee_sda && sda) {                /* STOP */
+            b->ee_state = EE_IDLE; b->ee_out = 1;
+        }
+    } else if (scl && b->ee_state != EE_IDLE) {        /* clock rises: a bit is taken */
+        if (b->ee_bits < 8) {
+            if (b->ee_state != EE_READ) b->ee_shift = (uint8_t)((b->ee_shift << 1) | sda);
+        } else if (b->ee_state == EE_READ && sda) {
+            b->ee_state = EE_IDLE; b->ee_out = 1;      /* not acknowledged: no more */
+        }
+        b->ee_bits++;
+    } else if (!scl && b->ee_scl && b->ee_state != EE_IDLE) {   /* clock falls: the next is put out */
+        if (b->ee_bits == 8) {
+            if (b->ee_state == EE_READ) {
+                b->ee_addr = (b->ee_addr + 1u) & 0x7Fu;
+                b->ee_out = 1;                         /* the console acknowledges */
+            } else {
+                if (b->ee_state == EE_WRITE) {
+                    b->sram[b->ee_addr] = b->ee_shift;
+                    b->ee_addr = (uint8_t)((b->ee_addr & 0x7Cu) | ((b->ee_addr + 1u) & 3u));
+                } else
+                    b->ee_addr = b->ee_shift >> 1;
+                b->ee_out = 0;
+            }
+        } else if (b->ee_bits > 8) {
+            if (b->ee_state == EE_ADDRESS) b->ee_state = (b->ee_shift & 1u) ? EE_READ : EE_WRITE;
+            b->ee_bits = 0; b->ee_out = 1;
+        }
+        if (b->ee_state == EE_READ && b->ee_bits < 8)
+            b->ee_out = (b->sram[b->ee_addr] >> (7 - b->ee_bits)) & 1u;
+    }
+    b->ee_scl = scl; b->ee_sda = sda;
+}
+
 /* Battery SRAM geometry from the ROM header ($1B0 "RA" + BE start/end
  * longwords). Called from main.c AFTER glue_init populates g_rom —
  * machine_init/gbus_init run before the ROM copy exists. Sonic 3:
@@ -242,6 +289,17 @@ void gbus_sram_setup(GenesisBus *b, uint32_t rom_size)
                        | ((uint32_t)g_rom[0x1B6] << 8)  |  (uint32_t)g_rom[0x1B7];
         uint32_t end   = ((uint32_t)g_rom[0x1B8] << 24) | ((uint32_t)g_rom[0x1B9] << 16)
                        | ((uint32_t)g_rom[0x1BA] << 8)  |  (uint32_t)g_rom[0x1BB];
+        if (g_rom[0x1B2] == 0xE8 && g_rom[0x1B3] == 0x40 && base_is_eeprom(start)) {   /* Local change */
+            b->eeprom = 1;
+            b->ee_scl = b->ee_sda = b->ee_out = 1;
+            memset(b->sram, 0xFF, EEPROM_SIZE);
+            b->sram_present = 1;
+            b->sram_base = 0x200000u;
+            b->sram_end  = 0x200001u;
+            b->sram_size = EEPROM_SIZE;
+            b->sram_always_mapped = (uint8_t)gbus_sram_range_is_always_mapped(0x200000u, rom_size);
+            return;
+        }
         uint32_t base  = start & ~1u;
         if (end > base && (end - base + 1u) <= sizeof(b->sram)) {
             b->sram_present = 1;
@@ -393,6 +451,7 @@ uint16_t gbus_read16(GenesisBus *b, uint32_t a)
 {
     a &= 0xFFFFFFu;
     if (sram_hit(b, a)) {                                            /* SRAM    */
+        if (b->eeprom) return b->ee_out & b->ee_sda;   /* Local change: either end pulls it low */
         uint32_t o = a - b->sram_base;
         return (uint16_t)((b->sram[o] << 8) | b->sram[(o + 1u) % b->sram_size]);
     }
@@ -452,6 +511,7 @@ uint16_t gbus_peek16(const GenesisBus *b, uint32_t a)
 {
     a &= 0xFFFFFFu;
     if (sram_hit(b, a)) {
+        if (b->eeprom) return b->ee_out & b->ee_sda;   /* Local change: either end pulls it low */
         uint32_t o = a - b->sram_base;
         return (uint16_t)((b->sram[o] << 8) | b->sram[(o + 1u) % b->sram_size]);
     }
@@ -491,7 +551,7 @@ uint8_t gbus_peek8(const GenesisBus *b, uint32_t a)
     a &= 0xFFFFFFu;
     if (a >= 0xA00000u && a < 0xA10000u && (a & 0xFFFFu) < 0x2000u)
         return b->z80_ram[a & 0x1FFFu];
-    if (sram_hit(b, a))
+    if (sram_hit(b, a) && !b->eeprom)
         return b->sram[a - b->sram_base];
     uint16_t w = gbus_peek16(b, a & ~1u);
     return (a & 1) ? (uint8_t)w : (uint8_t)(w >> 8);
@@ -509,6 +569,7 @@ void gbus_write16(GenesisBus *b, uint32_t a, uint16_t v)
         return;
     }
     if (sram_hit(b, a)) {                                            /* SRAM    */
+        if (b->eeprom) { gbus_eeprom_write(b, (uint8_t)v); return; }   /* Local change */
         uint32_t o = a - b->sram_base;
         b->sram[o] = (uint8_t)(v >> 8); b->sram[(o + 1u) % b->sram_size] = (uint8_t)v;
         return;
@@ -587,7 +648,7 @@ uint8_t gbus_read8(GenesisBus *b, uint32_t a)
      * gbus_write8). */
     if (a >= 0xA00000u && a < 0xA10000u && (a & 0xFFFFu) < 0x2000u)
         return b->z80_ram[a & 0x1FFFu];
-    if (sram_hit(b, a & 0xFFFFFFu))                       /* SRAM: exact byte  */
+    if (!b->eeprom && sram_hit(b, a & 0xFFFFFFu))         /* SRAM: exact byte  */
         return b->sram[(a & 0xFFFFFFu) - b->sram_base];
     uint16_t w = gbus_read16(b, a & ~1u);
     return (a & 1) ? (uint8_t)w : (uint8_t)(w >> 8);
@@ -614,6 +675,7 @@ void gbus_write8(GenesisBus *b, uint32_t a, uint8_t v)
         return;
     }
     if (a == 0xC00011u) { CHIP_PC_68K(); audio_event_push(STAMP_68K(), AUDIO_PORT_PSG, v); return; }
+    if (b->eeprom && sram_hit(b, a)) { if (a & 1u) gbus_eeprom_write(b, v); return; }   /* Local change */
     if (sram_hit(b, a)) { b->sram[a - b->sram_base] = v; return; }  /* SRAM: exact byte */
     if (a == 0xA130F1u || a == 0xA130F0u) { b->sram_enabled = (uint8_t)(v & 1); return; } /* overlay reg */
     /* Word-aligned fall-through for VDP/IO byte writes (value on both halves). */

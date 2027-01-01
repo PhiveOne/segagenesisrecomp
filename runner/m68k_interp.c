@@ -59,8 +59,31 @@ static int insn_guard_tripped(void)
 /* Coverage discovery (see header): distinct call/jump targets this run. */
 uint32_t g_m68ki_discover[M68KI_MAX_DISCOVER];
 int      g_m68ki_discover_count = 0;
+/* Local change: the same targets, kept until the end of the program. The list
+ * above reaches floor_coverage.toml when its run returns, and a main program
+ * that went into code without a function may never return. */
+static uint8_t s_leads[(0x400000u >> 1) / 8u];
+void m68ki_lead(uint32_t t) {
+    if (t < 0x400000u && !(t & 1u)) s_leads[t >> 4] |= (uint8_t)(1u << (t >> 1 & 7u));
+}
+void m68ki_leads_drop(uint32_t entry) {
+    for (int i = -1; i < g_m68ki_discover_count; i++) {
+        const uint32_t t = i < 0 ? entry & 0xFFFFFFu : g_m68ki_discover[i];
+        if (t < 0x400000u) s_leads[t >> 4] &= (uint8_t)~(1u << (t >> 1 & 7u));
+    }
+}
+void m68ki_leads_each(void (*each)(uint32_t addr)) {
+    for (uint32_t i = 0; i < sizeof s_leads; i++)
+        for (uint32_t b = 0; s_leads[i] >> b; b++)
+            if (s_leads[i] >> b & 1u) each((i * 8u + b) * 2u);
+}
+/* A run this long began at a place worth a function of its own, also when it is
+ * in the middle of one: Sparkster's TRAP #0 returns into its start routine, and
+ * all of the game then ran in that one continuation, calls and all. */
+#define M68KI_LONG_RUN 2000u
 void m68ki_discover(uint32_t t) {
     t &= 0xFFFFFFu;
+    m68ki_lead(t);
     for (int i = 0; i < g_m68ki_discover_count; i++)
         if (g_m68ki_discover[i] == t) return;
     if (g_m68ki_discover_count < M68KI_MAX_DISCOVER)
@@ -189,7 +212,28 @@ uint64_t g_m68k_step_insns = 0, g_m68k_step_returns = 0;
 typedef struct { M68kiStatus (*run)(uint32_t pc); int mnemonic; } M68kStep;
 static void m68k_step_account(uint32_t cycles) { (void)cycles; }
 #endif
-static int fetch_instruction(uint32_t pc, M68KInstr *ins, const M68kStep **step)
+/* Local change: a word of the $A000 or $F000 group is an exception through
+ * vector 10 or 11, with the word's own address on the stack. Heavy Nova calls
+ * its system that way ($FFxx, handler $013194). Only in the interpreter-only
+ * build: in a fallback run such a word says that the target is not code. */
+int genesis_force_interp(void);   /* runner/glue.c */
+static int line_exception(uint32_t pc)
+{
+    const uint16_t w = m68k_code16(pc);
+    if (!genesis_force_interp() || ((w & 0xF000u) != 0xA000u && (w & 0xF000u) != 0xF000u)) return 0;
+    const uint32_t handler = m68k_read32((w & 0x4000u) ? 11u * 4u : 10u * 4u) & 0xFFFFFFu;
+    if (handler < 0x200u || (handler & 1u) || !pc_fetchable(handler)) return 0;
+    const uint16_t sr = g_cpu.SR;
+    interp_set_sr((uint16_t)(sr | 0x2000u));
+    push32(pc);
+    push16(sr);
+    g_cpu.SR = (uint16_t)((sr | 0x2000u) & 0x7FFFu);
+    g_cpu.PC = handler;
+    g_cycle_accumulator += 34u; g_audio_cycle_counter += 34u;
+    return 1;
+}
+
+static int fetch_decoded(uint32_t pc, M68KInstr *ins, const M68kStep **step)
 {
 #if GENESIS_STEPS_LINKED
     if (genesis_steps_on()) {
@@ -204,6 +248,13 @@ static int fetch_instruction(uint32_t pc, M68KInstr *ins, const M68kStep **step)
     (void)step;
 #endif
     return m68k_decode(busview(), pc, ins);
+}
+static int fetch_instruction(uint32_t pc, M68KInstr *ins, const M68kStep **step)
+{
+    const int known = fetch_decoded(pc, ins, step);
+    if (!*step && line_exception(pc))
+        return fetch_decoded(g_cpu.PC, ins, step);   /* the handler's first instruction */
+    return known;
 }
 static M68kiStatus run_instruction(const M68KInstr *ins, const M68kStep *step)
 {
@@ -302,6 +353,21 @@ M68kiStatus m68k_interp_run(uint32_t entry_pc, uint32_t stop_pc) {
  * is 0: with A7 = 0 at a run's entry every RTS compared at or above it and
  * ended the run at the first nested return. */
 static uint32_t sp_order(uint32_t a) { return ((a - 1u) & 0xFFFFFFu) + 1u; }
+/* Local change: a routine may push SR first and return with RTE, which then
+ * takes the return address of the JSR that called it (Gynoug's handlers at
+ * $03DFC2, called from its main loop at $008218). That is the run's own return,
+ * like RTR's: SR is popped here, the slot stays for the caller. Going on
+ * instead ran the caller's main loop inside the run until its limit. A run
+ * entered by a jump after SR was pushed (Gynoug's $01A8D8) ends the same way a
+ * little above its entry, when the PC taken follows a JSR or BSR. */
+static int rte_returns_to_caller(uint32_t entry_sp) {
+    if (!(g_cpu.SR & 0x2000u) || !(m68k_read16(g_cpu.A[7]) & 0x2000u)) return 0;
+    const uint32_t at = sp_order(g_cpu.A[7] + 2u), entry = sp_order(entry_sp);
+    if (at == entry) return 1;
+    return !g_m68ki_rte_exit && at > entry && at - entry <= 0x100u &&
+           glue_return_follows_jsr(m68k_read32(g_cpu.A[7] + 2u));
+}
+
 
 M68kiStatus m68k_interp_run_framed(uint32_t entry_pc, uint32_t *out_exit_pc) {
     g_cpu.PC = entry_pc & 0xFFFFFFu;
@@ -320,6 +386,7 @@ M68kiStatus m68k_interp_run_framed(uint32_t entry_pc, uint32_t *out_exit_pc) {
      * only checked in supervisor mode. */
     const uint32_t entry_sp = interp_ssp();
     g_m68ki_exit_rte = 0;
+    uint32_t ran = 0;   /* (the shared count starts again with each run nested in this one) */
     for (;;) {
         uint32_t pc = g_cpu.PC & 0xFFFFFFu;
         if (!pc_fetchable(pc)) { g_m68ki_bad_pc = pc; return M68KI_HALT_BADADDR; }
@@ -348,7 +415,18 @@ M68kiStatus m68k_interp_run_framed(uint32_t entry_pc, uint32_t *out_exit_pc) {
             uint32_t ret = (ins.mnemonic == MN_RTR)
                                ? m68k_read32(g_cpu.A[7] + 2u)
                                : m68k_read32(g_cpu.A[7]);
+            if (ins.mnemonic == MN_RTR) {   /* Local change: restore CCR; only the slot stays */
+                g_cpu.SR = (uint16_t)((g_cpu.SR & 0xFF00u) | (m68k_read16(g_cpu.A[7]) & 0x1Fu));
+                g_cpu.A[7] += 2;
+            }
             if (out_exit_pc) *out_exit_pc = ret & 0xFFFFFFu;
+            if (step) ++g_m68k_step_returns; else ++g_m68ki_retired_capsule_returns;
+            return M68KI_OK;
+        }
+        if (ins.mnemonic == MN_RTE && rte_returns_to_caller(entry_sp)) {
+            interp_set_sr(m68k_read16(g_cpu.A[7]));
+            g_cpu.A[7] += 2;
+            if (out_exit_pc) *out_exit_pc = m68k_read32(g_cpu.A[7]) & 0xFFFFFFu;
             if (step) ++g_m68k_step_returns; else ++g_m68ki_retired_capsule_returns;
             return M68KI_OK;
         }
@@ -366,10 +444,21 @@ M68kiStatus m68k_interp_run_framed(uint32_t entry_pc, uint32_t *out_exit_pc) {
         if (st != M68KI_OK) return st;
 
         ++g_m68ki_insn_count;
+        if (++ran == M68KI_LONG_RUN) m68ki_lead(entry_pc & 0xFFFFFFu);   /* Local change */
         if (insn_guard_tripped()) {
             g_m68ki_bad_pc = g_cpu.PC; return M68KI_HALT_GUARD;
         }
     }
+}
+
+/* Local change: a resumed run ended at a return. When it had dropped return
+ * addresses above its own entry level, the native callers they belong to are
+ * skipped, as by a generated RTS. */
+static void resume_returned(uint32_t entry_sp)
+{
+    const uint32_t above = (uint32_t)(sp_order(g_cpu.A[7]) - sp_order(entry_sp));
+    if (sp_order(g_cpu.A[7]) > sp_order(entry_sp) && above >= 4u && above <= 0x100u)
+        g_rte_pending = glue_return_slots(g_cpu.A[7] - above, g_cpu.A[7]);   /* A7 holds 32 bits, entry_sp 24 */
 }
 
 /* Local change: see m68k_interp.h. */
@@ -379,6 +468,7 @@ M68kiStatus m68k_interp_run_resume(uint32_t entry_pc, int (*native)(uint32_t add
     insn_guard_reset();
     g_m68ki_discover_count = 0;
     const uint32_t entry_sp = g_cpu.A[7] & 0xFFFFFFu;
+    uint32_t ran = 0;   /* (the shared count starts again with each run nested in this one) */
     for (;;) {
         uint32_t pc = g_cpu.PC & 0xFFFFFFu;
         if (!pc_fetchable(pc)) { g_m68ki_bad_pc = pc; return M68KI_HALT_BADADDR; }
@@ -399,17 +489,38 @@ M68kiStatus m68k_interp_run_resume(uint32_t entry_pc, int (*native)(uint32_t add
                 g_cpu.SR = (uint16_t)((g_cpu.SR & 0xFF00u) | (m68k_read16(g_cpu.A[7]) & 0xFFu));
                 g_cpu.A[7] += 2;
             }
+            resume_returned(entry_sp);
+            return M68KI_OK;
+        }
+        if (ins.mnemonic == MN_RTE && rte_returns_to_caller(entry_sp)) {
+            interp_set_sr(m68k_read16(g_cpu.A[7]));
+            g_cpu.A[7] += 2;
             return M68KI_OK;
         }
         M68kiStatus st = run_instruction(&ins, step);
         if (st != M68KI_OK) return st;
         ++g_m68ki_insn_count;
+        if (++ran == M68KI_LONG_RUN) m68ki_lead(entry_pc & 0xFFFFFFu);
         if ((ins.mnemonic == MN_JSR || ins.mnemonic == MN_BSR) && native && native(g_cpu.PC)) {
             /* The return address is pushed; the recompiled callee leaves it
              * for its caller to pop, and may have rewritten it. */
+            const uint32_t slot = g_cpu.A[7], ret = glue_peek32(slot);
             g_rte_pending = 0;
             recomp_call_addr(g_cpu.PC);
+            const int skipped = g_rte_pending;
             g_rte_pending = 0;
+            /* Local change: as a generated call site. The callee may have
+             * popped the slot itself (Thunder Force IV's sound call $00C200;
+             * popping once more ran the vector table as code), or have
+             * returned past this run's own caller. */
+            if (!skipped && ((g_cpu.A[7] - slot) & 0xFFFFFFu) == 4u) {
+                g_cpu.PC = ret & 0xFFFFFFu;
+                continue;
+            }
+            if (skipped && sp_order(g_cpu.A[7]) >= sp_order(entry_sp)) {
+                resume_returned(entry_sp);
+                return M68KI_OK;
+            }
             g_cpu.PC = glue_peek32(g_cpu.A[7]) & 0xFFFFFFu;
             g_cpu.A[7] += 4;
         }
@@ -583,6 +694,10 @@ M68kiStatus m68k_interp_run_ram_handler(uint32_t entry_pc, uint32_t *out_exit_pc
             uint32_t ret = (ins.mnemonic == MN_RTR)
                                ? m68k_read32(g_cpu.A[7] + 2u)
                                : m68k_read32(g_cpu.A[7]);
+            if (ins.mnemonic == MN_RTR) {   /* Local change: restore CCR; only the slot stays */
+                g_cpu.SR = (uint16_t)((g_cpu.SR & 0xFF00u) | (m68k_read16(g_cpu.A[7]) & 0x1Fu));
+                g_cpu.A[7] += 2;
+            }
             if (out_exit_pc) *out_exit_pc = ret & 0xFFFFFFu;
             if (step) ++g_m68k_step_returns; else ++g_m68ki_retired_capsule_returns;
             return M68KI_OK;

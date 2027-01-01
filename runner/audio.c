@@ -146,6 +146,7 @@ static void delivery_event(uint32_t wall_frame, uint32_t detail, uint8_t kind)
 static FILE *s_wav_file = NULL;
 static GenesisHostStream *s_wav_stream;
 static uint32_t s_wav_data_bytes = 0;
+static uint64_t s_wav_hash;   /* Local change: FNV-1a over the capture's 32-bit frames, so two runs compare without keeping files (--wav NUL) */
 
 /* Scratch output buffer — sized for worst-case PSG frames per video frame.
  * PSG rate ~223721 Hz / 50 Hz (PAL) ≈ 4475 frames.  Double for headroom. */
@@ -387,6 +388,11 @@ void audio_flush(uint32_t wall_frame, int realtime,
         if (s_wav_stream) genesis_host_stream_write(s_wav_stream, s_out, bytes);
         else fwrite(s_out, 1, bytes, s_wav_file);
         s_wav_data_bytes += bytes;
+        for (uint32_t i = 0; i + 4 <= bytes; i += 4) {
+            uint32_t frame;
+            memcpy(&frame, (const uint8_t *)s_out + i, 4);
+            s_wav_hash = (s_wav_hash ^ frame) * 0x100000001B3ULL;
+        }
     }
 
     /* Master volume — speaker output only (applied after the WAV tap, so paired
@@ -511,6 +517,7 @@ int audio_wav_start(const char *path)
     s_wav_file = fopen(path, "wb");
     if (!s_wav_file) return -1;
     s_wav_data_bytes = 0;
+    s_wav_hash = 0xCBF29CE484222325ULL;
     /* Write placeholder header — will be updated on stop */
     wav_write_header(s_wav_file, 223721, 0);
     s_wav_stream = genesis_host_stream_create(s_wav_file, 256u * 1024u);
@@ -531,7 +538,7 @@ void audio_wav_stop(void)
     if (fclose(s_wav_file)) ok = 0;
     s_wav_file = NULL;
     if (!ok) fprintf(stderr, "[audio] WAV capture write failed\n");
-    fprintf(stderr, "[audio] WAV capture stopped: %u bytes\n", s_wav_data_bytes);
+    fprintf(stderr, "[audio] WAV capture stopped: %u bytes, hash 0x%016llX\n", s_wav_data_bytes, (unsigned long long)s_wav_hash);
 }
 
 int audio_wav_active(void) { return s_wav_file != NULL; }

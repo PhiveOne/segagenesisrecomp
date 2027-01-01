@@ -226,6 +226,20 @@ static uint32_t dma_source_68k(const GVDP *v)
     return s << 1;
 }
 
+/* Local change: a transfer counts in the registers themselves. At its end the
+ * length is 0 and the source (registers 21 and 22; 23 does not count) is past
+ * what was read. Slime World sets only the low byte of its palette's length
+ * ($001E00) and has the high byte at 0 from the transfer before: with the old
+ * length still there it overwrote the palette with zeros, and the picture
+ * stayed black. */
+static void dma_finished(GVDP *v, uint32_t len)
+{
+    const uint32_t src = (((uint32_t)REG_DMA_SRC_LO(v)) | ((uint32_t)REG_DMA_SRC_MID(v) << 8)) + len;
+    REG_DMA_LEN_LO(v) = REG_DMA_LEN_HI(v) = 0;
+    REG_DMA_SRC_LO(v) = (uint8_t)src;
+    REG_DMA_SRC_MID(v) = (uint8_t)(src >> 8);
+}
+
 static void dma_store(GVDP *v, uint16_t value)
 {
     switch (v->code & 0x0F) {
@@ -292,6 +306,7 @@ static void dma_run_68k_to_vdp(GVDP *v)
         }
 #endif
     }
+    dma_finished(v, len);   /* Local change */
     while (len--) {
         uint16_t word = v->bus_read(v->bus_read_user, src);
         dma_store(v, word);
@@ -364,6 +379,7 @@ static void dma_run_vram_copy(GVDP *v)
 {
     uint32_t len = dma_length(v);
     uint16_t src = (uint16_t)(((uint32_t)REG_DMA_SRC_LO(v)) | ((uint32_t)REG_DMA_SRC_MID(v) << 8));
+    dma_finished(v, len);   /* Local change */
     while (len--) {
         v->vram[v->address & 0xFFFF] = v->vram[src & 0xFFFF];
         src = (uint16_t)(src + 1);
@@ -380,6 +396,7 @@ static void dma_run_vram_fill_data(GVDP *v, uint16_t value)
     /* The triggering write itself lands normally first. */
     vram_write_word(v, v->address, value);
     v->address = (uint16_t)(v->address + REG_AUTOINC(v));
+    dma_finished(v, len);   /* Local change */
     while (len--) {
         v->vram[(v->address ^ 1) & 0xFFFF] = fill;
         v->address = (uint16_t)(v->address + REG_AUTOINC(v));

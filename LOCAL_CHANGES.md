@@ -1977,3 +1977,111 @@ The 68000 code without a recompiled function, and all of the Z80, run in compile
 - **Speed:** 68000 time about half in games that were mostly interpreted, Z80 time a little lower.
 
 Ports must be built again to have it (`UPDATE_RUNNERS.bat`; a game with save states is held back as always).
+
+## Code discovery: a thorough search, and refine learns more (2027-01-01)
+
+- **Thorough search** (`[game] thorough_discovery = true`, `--thorough` in the drop tool): `thorough_search.c/.h` in the recompiler core, with
+  hooks in `function_finder.c`. It looks for code in the whole image: pointers and tables beside known code, code behind the end of routines, and
+  calls anywhere. A table of how likely each instruction word is, counted over the directly found code of 113 cartridges, decides what looks like
+  code; a guess is taken back when anything it leads to cannot be code. Off by default, and then the output is as before. Test:
+  `tests/genesis/thorough_search_test.c`.
+- **Refine missed code that never returned.** A fallback run was written to `floor_coverage.toml` when it returned, so a main loop that ran
+  there from the start to the end was not in it, nor was anything it called. `m68k_interp.c` now keeps every call and jump target and `glue.c` writes
+  them when the program ends. A run of more than 2,000 instructions notes its own start as well.
+- **Refine is repeated** up to three times: what new functions lead to only shows in the next run.
+- Calls made by code that goes on after a TRAP go to recompiled functions; they ran in the fallback.
+
+## Fixed: ways of returning that recompiled code did not follow (2027-01-01)
+
+Found by playing each game both as recompiled functions and in the interpreter-only build, and comparing how far they get.
+
+- **Sparkster** stopped after its first pictures once its scheduler was a recompiled function: the main program left by RTE for the next task, the
+  native callers unwound, and the runner reported "entry point returned unexpectedly" and waited for ever. It now goes on at the address the RTE
+  took (`main_program_goes_on`).
+- **Gynoug (Japan)** stopped at the title or before it. Its routines push SR and return with RTE to the address their JSR pushed. A fallback run did not take
+  that for its end, went on through the caller's main loop until its limit, and was undone, but not in RAM (`rte_returns_to_caller`).
+- The same where the run began with a jump, after SR was pushed.
+- **Bio Hazard Battle** stayed on the title after START, and **Alisia Dragoon** went back to it: they leave by loading an older stack pointer, a longjmp.
+  `genesis_sp_reload_from` now follows it when return addresses are dropped, unless registers are popped next (a scheduler's task switch).
+- **RTR** was compiled as if it were RTE, which leaves the calling routine as well. Splatterhouse 2 started its stage set-up over every frame, and
+  Shining Force II ended in the watchdog. RTR now pops the flags and returns as RTS does (`code_generator.c`), and a fallback run that ends in RTR
+  takes the flags off the stack. Splatterhouse 3 and Shinobi III have the instruction too.
+- **Splatterhouse 2 and 3** call a dispatcher with its jump table right after the JSR; the dispatcher pops the table's address and jumps. When the routine
+  jumped to had no function yet, its fallback run returned to the dispatcher's caller, which went on into the table as code
+  (`log_dispatch_miss_body`, where `g_split_sp_popped` is 4 or more).
+- **Heavy Unit** stopped in the watchdog: the V-int handler ran at the interrupted code's interrupt mask, so the next V-int was taken inside it, and it emptied
+  its list of VRAM transfers twice. The handler now starts at mask 6, as on a 68000 (`own_deliver_vint`).
+- **Shining Force II**'s V-int handler leaves for good when START is pressed in an opening scene: it loads the stack pointer the main program saved and jumps
+  on. The game went on inside the V-int and waited there for the next one, until the watchdog stopped it. The handler is now left at that point and the
+  main program restarted there (`irq_call_vblank`, `genesis_sp_reload_from`).
+- A fallback run that drops its caller's return address and returns one level further up was undone as unsafe; it is now followed like a generated RTS
+  (`returned_past` in `log_dispatch_miss_body`). Until the routine was recompiled, **Beyond Oasis** went black after its opening, and **Aladdin**,
+  **Landstalker** and **Earthworm Jim** lost code.
+- **Thunder Force IV**'s sound call pops its own return address. A resumed run (`m68k_interp_run_resume`) popped once more and ran the vector table as code;
+  it now follows a callee's return as a generated call site does, skipped returns included.
+- **`LEA d(SP),SP`** is now counted as stack taken or given back, like `SUBQ`/`ADDQ`. **Sonic Spinball**'s palette routine takes 16 bytes that way and pops
+  them one by one; only the pops were counted, so it passed for a routine that skips its caller, the V-int handler ended early, and the game froze in its
+  opening scene.
+
+## The HV counter and the busy-wait yield (2027-01-01)
+
+After 256 reads of one address the runner hands the CPU over for a scanline, so that a busy-wait cannot hang it. For the HV counter that let one line in
+about 28 pass unseen. **Stormlord**'s menu waits for one exact line: its title screen could hang for good. The counter moves with the loop's own cycles, so
+`spin_check` leaves it out.
+
+## Fixed: pausing Raiden Trad for some 20 seconds ended the program (2027-01-01)
+
+Its pause waits for START inside the V-int handler. The handler is given to the raster a frame at a time (`svc_slice_check`), but the watchdogs counted on
+through all of them and took the pause for a hang after 20 million instructions. They begin again with every frame now. This holds for any game that pauses so.
+
+## Scripted runs take no controller (2027-01-01)
+
+With `--input-script` the runner does not open gamepads. `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=0` did not keep them out: a press of the menu button opened
+the pause menu in refine and test runs, which then waited until their time was up.
+
+## A-line and F-line exceptions in the interpreter-only build (2027-01-01)
+
+- Heavy Nova and Star Cruiser call their systems with words of the $F000 and $A000 groups, and Twinkle Tale has an F-line handler. These are exceptions through vectors 11 and
+  10. `m68k_interp.c` now takes them (`line_exception`); before, all three ended at their first such word. A fallback run
+  inside a recompiled game still takes such a word for data.
+- These three and Sagaia, which is Darius II overseas with the same V-int task scheduler, are in the drop tool's list of games built that way (`INTERPRETED_GAMES`).
+
+## Small things in the runner (2027-01-01)
+
+- `rom.bin` beside the program is played when it is started without a ROM.
+- File and folder names outside the PC's own code page work (`runner/genesis_port.manifest`).
+- `--turbo` no longer waits for the display, and a WAV capture reports a hash of its data. `--wav NUL` gives the hash alone.
+
+## Fixed: Slime World had a black screen; DMA registers count (2027-01-01)
+
+At the end of a VDP DMA the length registers (19, 20) are 0 and the source registers (21, 22) stand past what was read. The runner left them as they were
+written. **Slime World** (Japan) writes only the low byte of its palette's length and relies on the high byte being 0 from the transfer before, so a far longer
+transfer ran over the palette with zeros. `dma_finished` in `runner/video/genesis_vdp.c`, for transfers, fills and copies.
+
+## Serial EEPROM, 24C01 (2027-01-01)
+
+A header of `RA E8 40` at $200001 is a serial EEPROM (clock on bit 1, data on bit 0), not RAM. **Wonder Boy V - Monster World III** stops on purpose at its
+title when the chip does not acknowledge. `gbus_eeprom_write` models the 128-byte X24C01 as Sega wired it, and the contents are kept in the `.srm` file as battery
+RAM is. Other makers' wirings and larger chips (Acclaim, EA, Codemasters, Capcom) are not modelled. The bus state grew by 8 bytes, so save states from
+earlier builds are refused.
+
+## Fixed: the interpreter-only build started programs again when they changed stacks (2027-01-01)
+
+`genesis_sp_reload_from` restarts the main program after it reloads its stack pointer, which recompiled functions need because their host stack has to unwind.
+The interpreter has no such stack, and there it broke **Wonder Boy III** and **Kid Chameleon**. It does nothing in that build now.
+
+## Consoles for "(Japan, Europe)" cartridges (2027-01-01)
+
+The drop tool gave every cartridge with a western region the American console. Bare Knuckle II (Japan, Europe) refuses that one. A name that lists Japan
+and not America gets the Japanese console.
+
+## Fixed: a routine that releases its caller's frame (2027-01-01)
+
+Monster World III's text commands end with `UNLK A6`, `RTS` without a `LINK` of their own ($0066AC): they drop the frame of the routine that called them and return past
+it. As recompiled functions they returned to that routine, which went on with the wrong stack, and the game ended on a black screen once refine had found them.
+In a function with UNLK and no LINK the recompiler now notes where its return address is (`genesis_return_slot`). If A7 stands there at the UNLK, the frame is a caller's:
+`genesis_unlk_callers` (`runner/glue.c`) counts the return addresses that were dropped and the RTS skips as many callers. A7 anywhere else means a routine that was split, with
+its LINK in the other part (Star Control, Marble Madness); that returns as before.
+
+Kid Chameleon and Wonder Boy III went black after refine as well. They run tasks with a stack for each, so they joined `INTERPRETED_GAMES`. So did Monster World III:
+with the fix it plays, but on one of four test routes it still stopped after 20 seconds as recompiled functions.

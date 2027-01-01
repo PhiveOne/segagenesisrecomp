@@ -1,0 +1,3 @@
+/* Local change: the port's manifest. Its UTF-8 code page lets the runner's fopen and GetModuleFileNameA use a folder whose
+ * name the PC's own code page cannot write (Japanese, Greek...); without it settings, saves and rom.bin were not found there. */
+1 24 "genesis_port.manifest"

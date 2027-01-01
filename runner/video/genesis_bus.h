@@ -76,6 +76,13 @@ typedef struct GenesisBus {
     uint8_t  sram_present;              /* cartridge save window configured   */
     uint8_t  sram_enabled;              /* $A130F1 bit0 overlay state         */
     uint8_t  sram_always_mapped;         /* save range lies wholly beyond ROM  */
+    /* Local change: a serial EEPROM in place of RAM at $200001 (24C01, as
+     * Sega wired it: bit 1 the clock, bit 0 the data). Its 128 bytes are
+     * sram[0..127]. See gbus_eeprom_write. */
+    uint8_t  eeprom;                    /* 1: fitted                          */
+    uint8_t  ee_scl, ee_sda;            /* the lines as the 68K last set them */
+    uint8_t  ee_out;                    /* what the chip drives on the data   */
+    uint8_t  ee_state, ee_bits, ee_shift, ee_addr;
 } GenesisBus;
 
 typedef struct GenesisSramGeometry {
@@ -84,6 +91,7 @@ typedef struct GenesisSramGeometry {
     uint32_t size;
     uint8_t present;
     uint8_t always_mapped;
+    uint8_t eeprom;   /* Local change */
 } GenesisSramGeometry;
 
 static inline GenesisSramGeometry gbus_sram_geometry(const GenesisBus *b)
@@ -93,7 +101,8 @@ static inline GenesisSramGeometry gbus_sram_geometry(const GenesisBus *b)
         b->sram_end,
         b->sram_size,
         b->sram_present,
-        b->sram_always_mapped
+        b->sram_always_mapped,
+        b->eeprom
     };
     return geometry;
 }
@@ -106,6 +115,7 @@ static inline void gbus_sram_restore_geometry(
     b->sram_size = geometry.size;
     b->sram_present = geometry.present;
     b->sram_always_mapped = geometry.always_mapped;
+    b->eeprom = geometry.eeprom;
 }
 
 static inline int gbus_sram_range_is_always_mapped(

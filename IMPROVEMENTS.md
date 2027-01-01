@@ -13,7 +13,7 @@ overlay, HD rendering, the F7 save state browser and F8 rewind (with the mouse),
   (5 MiB, the Sega mapper at $A130F3-$A130FF) cannot be made. Model the mapper in the bus and let the recompiler
   sweep every bank.
 - **Serial EEPROM saves.** Battery SRAM is mapped (`runner/video/genesis_bus.c`), but the I2C EEPROM some carts keep
-  their saves in is not: NBA Jam, Wonder Boy in Monster World, Megaman: The Wily Wars, Evander Holyfield's Boxing,
+  their saves in is modelled only in Sega's 24C01 wiring (header `RA E8 40`, Monster World III); not yet: NBA Jam, Wonder Boy in Monster World (if its header does not say so), Megaman: The Wily Wars, Evander Holyfield's Boxing,
   Rings of Power. They play, but forget their saves. Keep the EEPROM in `saves/` as SRAM is.
 - **Say what a ROM needs before building.** A 32X, Sega CD or Master System image is refused; a game needing the
   EEPROM, the J-Cart or the SVP (Virtua Racing) builds and then misbehaves. Check the header and the known titles

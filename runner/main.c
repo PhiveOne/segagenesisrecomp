@@ -4361,6 +4361,14 @@ int main(int argc, char *argv[])
 #endif
     }
 
+    /* Local change: the cartridge a drag-and-drop port was made from lies beside it, so a double-click plays it. */
+    if (!rom_path && !automation) {
+        static char beside[600];
+        snprintf(beside, sizeof beside, "%srom.bin", s_exe_dir);
+        FILE *probe = fopen(beside, "rb");
+        if (probe) { fclose(probe); rom_path = beside; }
+    }
+
     if (!rom_path) {
         if (automation) {
             fprintf(stderr, "[rom] Noninteractive launch has no ROM; file picker suppressed.\n");
@@ -4570,8 +4578,10 @@ int main(int argc, char *argv[])
      * binds by position, then agree, and a Switch Pro Controller plays the SNES layout it shares. */
     /* (SDL3: buttons are positional always; SDL2 needed SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS = "0") */
     rh_vulkan_install();   /* Local change: before SDL loads Vulkan */
+    /* Local change: a scripted run takes no controller. Its menu button opened
+     * the pause menu of every test play on the PC, and they all waited there. */
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS
-                 | SDL_INIT_GAMEPAD) != 0) {
+                 | (input_script_path ? 0 : SDL_INIT_GAMEPAD)) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
@@ -6088,7 +6098,7 @@ session_begin:;
         if (genesis_netplay_active() && !genesis_netplay_rollback_active())
             (void)genesis_netplay_poll_admit();
 #endif
-        int want_vsync=(high_refresh || g_app_config.pacing==APP_PACING_TIMER)?0:original_vsync;   /* Local change */
+        int want_vsync=(high_refresh || start_turbo || g_app_config.pacing==APP_PACING_TIMER)?0:original_vsync;   /* Local change (start_turbo: --turbo ran at the display's rate, as SDL paces even the software renderer) */
         if(want_vsync!=presentation_vsync) {
             if(SDL_RenderSetVSync(renderer,want_vsync)==0)presentation_vsync=want_vsync;
         }

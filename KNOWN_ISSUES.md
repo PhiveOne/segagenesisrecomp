@@ -9,14 +9,22 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ## Open
 
-### Shining Force II stops on one input route (31 Dec 2026): not investigated
+### Shining Force II stopped on one input route (31 Dec 2026): fixed 1 Jan 2027, owner playtest pending
 
-- **Symptom:** the game ends at frame 1456 with "watchdog: 10000000 bus accesses without yield", exit code 2. Last read
-  `$FFDEF7`, SR `$2300`, stack `$000D12` / `$007212`.
-- **To reproduce:** a scripted run with varied buttons; the "long" route of `.local/steps-checks/cmp.py`. The drop tool's
-  own route does not stop.
-- **Ruled out:** the compiled steps. The program built before them, and `GENESIS_STEPS=0`, stop at the same frame.
-- **Next:** find what the loop at that point waits for in RAM, and which interrupt would write it.
+- **Was:** the watchdog ended the game at frame 1456 of a scripted run with varied buttons (the "long" route of
+  `.local/steps-checks/cmp.py`), and around frame 1419 once more of the game was recompiled.
+- **Two causes:** RTR was compiled as RTE, and the V-int handler leaves the interrupt for good when START is pressed
+  in an opening scene. See "ways of returning that recompiled code did not follow" in `LOCAL_CHANGES.md`.
+- **Checked:** the long route runs to its end (3,170 frames), as it does in the interpreter-only build.
+
+### Games that stopped or went black as recompiled functions: fixed 1 Jan 2027, owner playtest pending
+
+- **Was:** Splatterhouse 2 and 3, Heavy Unit, Beyond Oasis, Aladdin, Landstalker, Earthworm Jim, Thunder Force IV and Sonic Spinball stopped, froze or lost
+  code at some point, mostly until refine had found the routine concerned. Stormlord's title could hang. Raiden Trad ended after a pause of 20 seconds.
+  Slime World stayed black, Monster World III did not leave its title, Bare Knuckle II (Japan, Europe) refused the console, and Wonder Boy III and Kid Chameleon
+  went black in the interpreter-only build.
+- **Checked:** by script only, without a window: how far each gets, against the interpreter-only build. Causes in `LOCAL_CHANGES.md` (2027-01-01).
+- Finished ports get this from being made again. Updating the runner alone is not enough where the generated code changed (RTR, `LEA d(SP),SP`).
 
 ### Compiled steps (31 Dec 2026): owner playtest pending
 
