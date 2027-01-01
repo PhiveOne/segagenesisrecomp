@@ -47,6 +47,7 @@ typedef enum PauseMenuId {
     PM_SHADER_GRID, PM_SHADER_VIGNETTE, PM_SHADER_BRIGHTNESS, PM_SHADER_SATURATION,
     PM_SOFTNESS, PM_PERSISTENCE,
     PM_LOAD_HOLD,                          /* Local change: States, quarters of a second */
+    PM_RAPID_RATE,                         /* Local change: presses per second, every button */
     PM_ID_COUNT
 } PauseMenuId;
 

@@ -3397,6 +3397,7 @@ int pause_menu_host_get(PauseMenuId id)
     case PM_CTRL_DEVICE:    return g_input_map.p[s_pm_player].device;
     case PM_CTRL_PAD_TYPE:  return g_input_map.p[s_pm_player].pad_type == PAD_6BUTTON;
     case PM_CTRL_DEADZONE:  return g_input_map.p[s_pm_player].deadzone_pct;
+    case PM_RAPID_RATE:     return g_input_map.rapid_rate[GB_A];   /* Local change */
     default:                return 0;
     }
 }
@@ -3489,6 +3490,10 @@ int pause_menu_host_set(PauseMenuId id, int v)
     case PM_CTRL_PAD_TYPE:
         if (pm_netplay()) return 0;
         g_input_map.p[s_pm_player].pad_type = v ? PAD_6BUTTON : PAD_3BUTTON; return 1;
+    case PM_RAPID_RATE:   /* Local change: one rate for every button */
+        if (v < 1 || v > INPUT_RAPID_RATE_MAX) return 0;
+        for (int b = 0; b < GB_COUNT; b++) g_input_map.rapid_rate[b] = v;
+        return 1;
     case PM_CTRL_DEADZONE:
         if (v < 0 || v > 90) return 0;
         g_input_map.p[s_pm_player].deadzone_pct = v; return 1;

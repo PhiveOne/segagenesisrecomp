@@ -201,9 +201,10 @@ to the player chosen at the top of the section. While a button with rapid
 fire on is held, it reads pressed from the first frame, then alternates
 released and pressed. It works with both keyboard and controller. X, Y and Z
 need the 6-button pad type. A switch that is on is saved as
-`rapid.<Button> = 1` in that player's `[input.pN]` section. The rates are
-presses per second, 1–30, default 10, one per button and shared by all
-players:
+`rapid.<Button> = 1` in that player's `[input.pN]` section. **RAPID FIRE
+RATE**, at the top of the same page, sets presses per second for every button
+and player, 1–30, default 10. The file has one rate per button, for anyone who
+wants them different; changing the row sets them all:
 
 ```ini
 [rapid_fire]

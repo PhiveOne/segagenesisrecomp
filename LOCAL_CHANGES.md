@@ -2085,3 +2085,8 @@ its LINK in the other part (Star Control, Marble Madness); that returns as befor
 
 Kid Chameleon and Wonder Boy III went black after refine as well. They run tasks with a stack for each, so they joined `INTERPRETED_GAMES`. So did Monster World III:
 with the fix it plays, but on one of four test routes it still stopped after 20 seconds as recompiled functions.
+
+## Rapid fire rate in the ESC menu (2027-01-01)
+
+Controls > Rapid fire begins with RAPID FIRE RATE (1 to 30 presses a second, `PM_RAPID_RATE`), as in every runner of the family. It sets the rate of
+every button in `[rapid_fire]`. Compiled only; not yet tried in a game.

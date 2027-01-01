@@ -61,7 +61,7 @@ static const char *const s_hold[]       = {
 static const char *const s_padtype[]    = {"3-BUTTON", "6-BUTTON"};
 #define BIND_DESC "ENTER/A: PRESS A KEY OR CONTROLLER BUTTON TO BIND. DEL CLEARS. ESC CANCELS."
 #define BIND_DESC6 "6-BUTTON PADS ONLY. " BIND_DESC
-#define RAPID_DESC "REPEATS THE BUTTON WHILE IT IS HELD. SET PRESSES PER SECOND IN SETTINGS.INI (RAPID FIRE SECTION)."
+#define RAPID_DESC "WHILE HELD, IT PRESSES AGAIN AND AGAIN."
 #define RAPID_DESC6 "6-BUTTON PADS ONLY. " RAPID_DESC
 #define HOTKEY_DESC " FOR EVERY PLAYER; THE CONTROLLER BUTTON IS PLAYER 1'S. " BIND_DESC
 
@@ -181,6 +181,7 @@ static const MenuRow s_page_buttons[] = {
     END
 };
 static const MenuRow s_page_rapid[] = {
+    {K_INT, PM_RAPID_RATE, "RAPID FIRE RATE", "HOW MANY TIMES A SECOND A RAPID FIRE BUTTON PRESSES.", 1, 30, 1},
     {K_BOOL, PM_RAPID_FIRST + 0, "A", RAPID_DESC,  0, 1, 1},
     {K_BOOL, PM_RAPID_FIRST + 1, "B", RAPID_DESC,  0, 1, 1},
     {K_BOOL, PM_RAPID_FIRST + 2, "C", RAPID_DESC,  0, 1, 1},
@@ -564,8 +565,8 @@ static int page_on_count(int page)
     const int n = expand(s_pages[page].rows, rows, MAX_ROWS);
     int on = 0;
     char v[64];
-    for (int i = 0; i < n; ++i)
-        if ((rows[i].kind == K_BOOL || rows[i].kind == K_CHOICE || rows[i].kind == K_INT) && format_value(&rows[i], v, sizeof v))
+    for (int i = 0; i < n; ++i)   /* (the rapid fire rate switches nothing on) */
+        if (rows[i].id != PM_RAPID_RATE && (rows[i].kind == K_BOOL || rows[i].kind == K_CHOICE || rows[i].kind == K_INT) && format_value(&rows[i], v, sizeof v))
             ++on;
     return on;
 }
