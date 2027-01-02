@@ -5,6 +5,9 @@ Third-party licenses remain separate from the project's
 native release paths contain no clownmdemu, clown68000, or clownz80 dependency.
 Those retired oracle components exist only in Git history.
 
+`gui/` (NativeMD, a separate program) is not under the project's license: its source is
+GPL-3.0-or-later (`gui/LICENSE`, notices in `gui/licenses/`).
+
 ## Framework dependencies
 
 | Component | Role | License | Source |
