@@ -368,7 +368,7 @@ int genesis_local_states_save(void)
 }
 
 /* ---- Local change: the panel's layout (shared by drawing and the mouse) ----
- * The family's browser (C:\agent\RUNNER_MENUS.md section 3): a 576x404 box in the middle of the 640x448 panel with
+ * The browser: a 576x404 box in the middle of the 640x448 panel with
  * the 8-pixel orange bar, nine cells 177x98 (a 108x81 picture, the slot's name, LOAD and SAVE), BACK at its top right;
  * outside the box the game shows. The rewind band starts at 276 with the same bar. */
 
@@ -529,7 +529,7 @@ int genesis_local_states_overlay(const uint32_t **pixels, int *width, int *heigh
         if (s_status[0]) label(BOX_X + 14, BOX_Y + BOX_H - 16, s_status, gold, 1);
     } else {
         rect(0, BAND_Y, PANEL_W, PANEL_H - BAND_Y, 0xEC101A31u);
-        rect(0, BAND_Y, PANEL_W, BAR_H, orange);   /* the pause menu's top bar (RUNNER_MENUS.md: one header everywhere) */
+        rect(0, BAND_Y, PANEL_W, BAR_H, orange);   /* the pause menu's top bar */
         label(20, 288, "REWIND", gold, 2);
         char info[64];
         snprintf(info, sizeof info, "%.1F SECONDS BACK  |  LEFT OLDER  RIGHT NEWER",

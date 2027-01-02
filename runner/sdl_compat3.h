@@ -1,5 +1,5 @@
-/* sdl_compat3.h - the runner's SDL2-era calls on SDL3 (Local change, 2026-12-24: SDL3 migration,
- * C:\agent\SDL3_UPGRADE.md).
+/* sdl_compat3.h - the runner's SDL2-era calls on SDL3 (Local change, 2026-12-24: SDL3
+ * migration).
  *
  * The runner was written against SDL2. This header includes SDL3 and gives the runner the small set of
  * SDL2 names it uses, with SDL2's meanings: functions that SDL2 declared as returning 0 on success
@@ -196,8 +196,8 @@ typedef struct SDL_RendererInfo {
 static SDL_ScaleMode sdlc_default_scale = SDL_SCALEMODE_NEAREST;
 
 /* ---- init ----------------------------------------------------------------------------------------- */
-/* SDL2: 0 on success. One subsystem at a time: the combined call failed with an empty error in the
- * family's first SDL3 port (SDL3_UPGRADE.md, ajax-recomp) while separate calls worked. */
+/* SDL2: 0 on success. One subsystem at a time: the combined call failed with an empty error in an
+ * earlier SDL3 port while separate calls worked. */
 #undef SDL_Init
 static inline int SDLC_Init(SDL_InitFlags flags)
 {

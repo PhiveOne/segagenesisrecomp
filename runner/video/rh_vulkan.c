@@ -11,7 +11,7 @@
  * images the driver takes. It holds for both of SDL's Vulkan renderers (the plain one, and SDL_GPU's for the display
  * shader), and SDL3.dll stays as it is released.
  *
- * License: written by the owner of the recomp family's runners, where it is GPL-3.0-or-later; its author provides it here
+ * License: written by PhiveOne, whose other runners have it under GPL-3.0-or-later; its author provides it here
  * under this project's license (LICENSE.md), as video/genesis_display.c. The few Vulkan declarations are the API's, named Rh*. */
 #include "rh_vulkan.h"
 

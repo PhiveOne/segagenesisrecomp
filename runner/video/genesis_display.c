@@ -1,11 +1,11 @@
 /* genesis_display.c - the window's renderer and the display shader: see genesis_display.h.
  *
- * Local change (2026-12-24, C:\agent\SDL3_UPGRADE.md, "Family rendering standard"): the renderer chain
+ * Local change (2026-12-24): the renderer chain
  * follows PhiveOne's own SDL3 runner. That runner is published elsewhere under the GPL; its author provides the code in
  * this file under this project's license (LICENSE.md, with PERMISSIONS.md). The shader and the picture effects are from
  * pcenginerecomp (MIT, licenses/pcenginerecomp-MIT.md).
  *
- * Unlike the family's runners, this renderer stays the same when the shader is switched: the game's textures, the
+ * Unlike that runner's, this renderer stays the same when the shader is switched: the game's textures, the
  * menus' panels and the HD path are all made on it, so it is always the GPU renderer when there is a GPU device,
  * and the shader is only a render state set around the game's picture. */
 #include "genesis_display.h"

@@ -1,11 +1,11 @@
 """Compile the runner's display shader (runner/video/shaders/display.hlsl) into runner/video/genesis_display_shader.h.
 
-Local change (segagenesisrecomp-fork, 2026-12-24): the recomp family's script (nmk-recomp), with this tree's paths. Written after pcenginerecomp's scripts/build_display_shader.py (MIT, Copyright (c) 2026 Carl Prewitt Jr.
+Local change (2026-12-24). Written after pcenginerecomp's scripts/build_display_shader.py (MIT, Copyright (c) 2026 Carl Prewitt Jr.
 and PC Engine Recomp contributors; licenses/pcenginerecomp-MIT.md), with the same dxc options: SPIR-V for Vulkan 1.0
 and DXIL, pixel shader 6.0. The header holds C arrays of 32-bit words (Vulkan wants the SPIR-V 4-byte aligned).
 
     python tools/build_display_shader.py [--dxc PATH] [--check]
-    python tools/build_display_shader.py --from-pce C:/agent/pcenginerecomp/runtime/include/pce/display_shader_data.hpp
+    python tools/build_display_shader.py --from-pce PCENGINERECOMP/runtime/include/pce/display_shader_data.hpp
 
 --from-pce copies pcenginerecomp's compiled bytes instead of compiling (no dxc needed): how the header was first made.
 """
@@ -21,7 +21,7 @@ HEADER = ROOT / 'runner/video/genesis_display_shader.h'
 
 INTRO = '''/* genesis_display_shader.h - the runner's display shader (runner/video/shaders/display.hlsl, pcenginerecomp's) compiled
  * to SPIR-V (Vulkan 1.0) and DXIL (Direct3D 12) by tools/build_display_shader.py: do not edit; run that script again.
- * Local change (2026-12-24, SDL3_UPGRADE.md rule 6): the recomp family's compiled shader, the same bytes as theirs.
+ * Local change (2026-12-24). The compiled bytes were first taken from pcenginerecomp (--from-pce).
  * Shader: MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors (licenses/pcenginerecomp-MIT.md).
  * 32-bit little-endian words, so the SPIR-V is 4-byte aligned. */'''
 

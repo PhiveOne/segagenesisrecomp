@@ -518,7 +518,7 @@ macro(genesisrecomp_add_title)
     if(ANDROID)
         include("${RECOMP_ROOT}/cmake/GenesisRecompAndroid.cmake")
     else()
-        # Local change (SDL3, 2026-12-24; C:\agent\SDL3_UPGRADE.md): the runner is SDL3. Windows: a MinGW SDL3
+        # Local change (SDL3, 2026-12-24): the runner is SDL3. Windows: a MinGW SDL3
         # prefix (GENESIS_SDL3_ROOT, default the engine's .local/sdl3); macOS: Homebrew's sdl3; elsewhere the
         # system's SDL3 package.
         if(WIN32)

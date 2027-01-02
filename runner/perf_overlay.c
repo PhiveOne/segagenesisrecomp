@@ -1,15 +1,15 @@
 /* perf_overlay.c - Local change: the performance overlay (perf_overlay.h).
  *
- * Ported from capcomcps1recomp's runtime/host/perf_overlay.cpp, after
+ * Ported from another runner by this fork's author, after
  * Super3D 0.7.0's metrics panel (runtime/src/overlay/overlay.cpp; MIT License,
  * Copyright (c) 2026 vfjoo888). The same readouts, colours and graph: names in
  * colour with values beside them (green at the target frame rate, amber a
  * little under, red well under), the last 300 frame times from 0 to 50 ms with
  * lines at 16.7 and 33.3 ms, and a histogram of the last minute, on a
  * translucent rounded card in Super3D's dark "Cobalt" colours. Drawn in
- * software, so it needs no ImGui. Local change (2026-12-24, owner: "Use the family's 5x7 font for the performance
- * overlay"): a 5x7 dot font (overlay_font5x7.h; Adafruit_GFX's since 2026-12-26), its mixed-case row names and its sizes
- * (C:\agent\RUNNER_MENUS.md section 10), in place of the runner's 8x8 capitals. */
+ * software, so it needs no ImGui. Local change (2026-12-24):
+ * a 5x7 dot font (overlay_font5x7.h; Adafruit_GFX's since 2026-12-26), its mixed-case row names and its sizes,
+ * in place of the runner's 8x8 capitals. */
 #include "perf_overlay.h"
 
 #include <math.h>
@@ -230,8 +230,8 @@ static void line(int width, int height, float x0, float y0, float x1, float y1, 
     }
 }
 
-/* Local change: the family's 5x7 font. A dot is a dot x dot square, written opaque (the colour over what is under
- * it, alpha 255, as the family's Canvas::Fill); a character is a 6-dot cell. */
+/* Local change: the 5x7 font. A dot is a dot x dot square, written opaque (the colour over what is under
+ * it, alpha 255); a character is a 6-dot cell. */
 static void fill_dot(int width, int height, float x, float y, float dot, Rgba c)
 {
     int x0 = (int)x, y0 = (int)y, x1 = (int)(x + dot), y1 = (int)(y + dot);
@@ -317,7 +317,7 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
         rows[n] = (Row){"Sync", "", "", k_dim};
         snprintf(rows[n++].value, sizeof rows[0].value, "%s", s_pacing);
     }
-    if (*s_backend) {   /* Local change (SDL3, family standard rule 5): the rendering backend in use */
+    if (*s_backend) {   /* Local change (SDL3): the rendering backend in use */
         rows[n] = (Row){"GPU", "", "", k_text};
         snprintf(rows[n++].value, sizeof rows[0].value, "%s", s_backend);
     }
@@ -348,7 +348,7 @@ const uint32_t *perf_overlay_draw(int out_height, int *width_out, int *height_ou
     gen_ovl_card_back(s_pixels, width, height, radius, (uint32_t)(s_opacity * 255 / 100) << 24 | CARD_BACK);
 
     /* The readouts: name, value, unit (dim) */
-    float y = pad_y + dot;   /* (room above for the font's two dots over the line, as the family's) */
+    float y = pad_y + dot;   /* (room above for the font's two dots over the line) */
     for (int i = 0; i < n; i++) {
         draw_chars(width, height, pad_x, y, dot, rows[i].name, k_accent2);
         const float vx = pad_x + name_w + gap_x;

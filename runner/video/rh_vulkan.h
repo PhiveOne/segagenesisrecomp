@@ -1,7 +1,7 @@
 /* rh_vulkan.h - short presentation on Vulkan: with vsync on, a frame is on the screen before the next one is begun
  * (rh_vulkan.c says how).
  *
- * License: written by the owner of the recomp family's runners, where it is GPL-3.0-or-later; its author provides it here
+ * License: written by PhiveOne, whose other runners have it under GPL-3.0-or-later; its author provides it here
  * under this project's license (LICENSE.md), as video/genesis_display.c. */
 #pragma once
 

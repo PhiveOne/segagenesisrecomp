@@ -105,7 +105,7 @@ void input_map_init_defaults(void)
     }
 }
 
-/* Local change (2026-12-24, RUNNER_MENUS.md section 10): Ctrl + an arrow moves the performance overlay. The hotkey
+/* Local change (2026-12-24): Ctrl + an arrow moves the performance overlay. The hotkey
  * is off when any player has bound Ctrl to a game control (that control wins). */
 int input_map_ctrl_bound(void)
 {

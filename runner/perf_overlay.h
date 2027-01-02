@@ -8,7 +8,7 @@
  * per minute, the game's speed, the sound buffered, the native share, the pacing mode and the GPU backend; under
  * them a graph of the last 300 frame times (0-50 ms) and a log-scale histogram
  * of the last 3600 (about a minute), from which the lows and the hitch count
- * are taken. Ported from capcomcps1recomp's runtime/host/perf_overlay.cpp
+ * are taken. Ported from another runner by this fork's author
  * (itself after Super3D's metrics panel, MIT, Copyright (c) 2026 vfjoo888),
  * drawn here with a 5x7 dot font (overlay_font5x7.h; Local change 2026-12-24).
  *
@@ -41,7 +41,7 @@ void perf_overlay_execution(uint64_t native, uint64_t interpreted);
 
 /* How frames are paced, for the card ("VRR 59.94 HZ", "VSYNC 120 HZ", "TIMER"). */
 void perf_overlay_set_pacing(const char *text);
-/* Local change (SDL3, family standard rule 5): the rendering backend actually in use, for the card's GPU row
+/* Local change (SDL3): the rendering backend actually in use, for the card's GPU row
  * ("vulkan", "direct3d12", or the 2D renderer's name). */
 void perf_overlay_set_backend(const char *text);
 /* Local change: how opaque the card's background is, 0 to 100 (Display > Menu opacity). */

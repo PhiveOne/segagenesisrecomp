@@ -15,7 +15,7 @@ void gen_ovl_draw_char(uint32_t *dst, int stride, int height,
 void gen_ovl_draw_text(uint32_t *dst, int stride, int height,
                        int x, int y, const char *text, uint32_t color, int scale);
 
-/* Local change (2026-12-26, RUNNER_MENUS.md sections 1 and 10): the performance overlay's card and the toasts share one
+/* Local change (2026-12-26): the performance overlay's card and the toasts share one
  * size and shape. For an output `out_height` pixels tall: the scale (1 at 1080 lines, 0.5 to 3), the font's dot in whole
  * pixels (capitals are 7 dots) and the corners' radius; gen_ovl_card_back fills a picture with `color` inside those
  * corners and leaves it clear outside (written, not blended).

@@ -16,7 +16,7 @@ unsigned genesis_hd_scale(unsigned configured)
     return configured;
 }
 /* Local change (SDL3, 2026-12-24): the HD path is the player's choice of OpenGL (Graphics > Resolution scale above
- * 1), asked for by name; genesis_display.c runs the family chain (Vulkan, Direct3D 12, default) when it is refused.
+ * 1), asked for by name; genesis_display.c runs the renderer chain (Vulkan, Direct3D 12, default) when it is refused.
  * SDL_RENDER_DRIVER in the environment still wins, as before. */
 int genesis_hd_prefer_renderer(unsigned scale)
 {

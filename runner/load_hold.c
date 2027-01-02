@@ -66,13 +66,13 @@ void genesis_load_hold_draw(const GenesisLoadHold *h, uint64_t now_ms,
     genesis_load_hold_size(out_height, &w, &height);
     memset(pixels, 0, (size_t)w * height * sizeof *pixels);
     if (!genesis_load_hold_visible(h)) return;
-    /* Local change: the family's hold bar (rh_ui_hold), a toast */
+    /* Local change: the hold bar, a toast */
     gen_ovl_toast_back(pixels, w, height, out_height, opacity);
     char text[40];
     snprintf(text, sizeof text, "Hold to load slot %d", h->slot);
     gen_ovl_toast_text(pixels, w, height, (w - gen_ovl_toast_text_width(text, dot)) / 2, 4 * dot, dot, text);
     const int x = 8 * dot, bar = w - 2 * x;
-    gen_ovl_fill_rect(pixels, w, height, x, 15 * dot, bar, 3 * dot, 0xFF2C303Au);   /* (the family's RH_UI_EMPTY) */
+    gen_ovl_fill_rect(pixels, w, height, x, 15 * dot, bar, 3 * dot, 0xFF2C303Au);   /* (the empty part) */
     int filled = s_duration_ms
         ? (int)((uint64_t)bar * genesis_load_hold_elapsed(h, now_ms) / s_duration_ms) : bar;
     if (filled > bar) filled = bar;

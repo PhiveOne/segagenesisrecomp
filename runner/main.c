@@ -99,7 +99,7 @@ static void load_hold_event(const SDL_Event *event, SDL_Window *window)
     if (!s_load_hold_focused) (void)gamepad_consume_quickload();
 }
 
-/* Local change (2026-12-26, C:\agent\RUNNER_MENUS.md section 1): toasts and the hold bar have the performance overlay's
+/* Local change (2026-12-26): toasts and the hold bar have the performance overlay's
  * letter size and rounded corners, drawn at the size they are shown (overlay_draw.c). */
 static SDL_FRect toast_picture_box(SDL_Renderer *renderer)
 {
@@ -168,7 +168,7 @@ static void draw_load_hold(SDL_Renderer *renderer)
 }
 
 /* ---- Local change: a message in the bottom left corner -------------------
- * Saved and loaded states and the like, for two seconds: a toast (RUNNER_MENUS.md section 1, above). */
+ * Saved and loaded states and the like, for two seconds: a toast (above). */
 static char s_notice[96];
 static Uint32 s_notice_until;
 static SDL_Texture *s_notice_texture;
@@ -2940,8 +2940,8 @@ static int run_recomp_launcher(const char *ltitle, const char *initial_rom, char
 
 /* The guest is frozen while browsing a save or picking a rewind snapshot.
  * Present the last game texture behind the software-drawn panel. */
-/* Local change: where a 640x448 panel (pw x ph) goes in lw x lh: the largest of its shape the area holds, centred, as
- * the family's runners place theirs (C:\agent\RUNNER_MENUS.md: scale = min(w/640, h/448)). */
+/* Local change: where a 640x448 panel (pw x ph) goes in lw x lh: the largest of its shape the area holds, centred
+ * (scale = min(w/640, h/448)). */
 static SDL_Rect panel_fit(int lw, int lh, int pw, int ph)
 {
     int dw = lw, dh = (int)((int64_t)lw * ph / pw);
@@ -3802,7 +3802,7 @@ static void pacing_update(SDL_Window *window, double target_fps, int vsync_allow
     else if (lock) snprintf(text, sizeof text, "VSYNC %d HZ", hz);
     else if (mode == APP_PACING_TIMER) snprintf(text, sizeof text, "TIMER");
     else if (mode == APP_PACING_VSYNC) snprintf(text, sizeof text, "TIMER+VSYNC");
-    else snprintf(text, sizeof text, "VRR %.2f HZ", target_fps); /* (the game's rate, as the sibling runners show it) */
+    else snprintf(text, sizeof text, "VRR %.2f HZ", target_fps); /* (the game's rate) */
     perf_overlay_set_pacing(text);
     if (mode != s_host_mode || hz != s_host_hz || lock != s_host_lock) {
         if (lock)
@@ -4666,7 +4666,7 @@ int main(int argc, char *argv[])
     s_hd_scale=genesis_hd_scale((unsigned)g_app_config.internal_scale);
     s_hd_requested=s_hd_scale>1||getenv("GENESIS_INTERNAL_SCALE")!=NULL;
 
-    /* Local change (SDL3, 2026-12-24): the family rendering standard (C:\agent\SDL3_UPGRADE.md): Vulkan first,
+    /* Local change (SDL3, 2026-12-24): the renderer chain: Vulkan first,
      * Direct3D 12 next, SDL's default pick last, each step logged (video/genesis_display.c); OpenGL only as the
      * player's choice of a resolution scale above 1. Present on vblank (the manual frame pacer still bounds the
      * rate) unless an uncapped, benchmark or capture run asks otherwise. */
@@ -5346,7 +5346,7 @@ session_begin:;
                     if (!app_config_save(exe_relative("settings.ini")))
                         fprintf(stderr, "[NOTE] Could not save runtime settings.ini\n");
                 }
-                /* Local change (2026-12-24, RUNNER_MENUS.md section 10): Ctrl + an arrow moves the performance
+                /* Local change (2026-12-24): Ctrl + an arrow moves the performance
                  * overlay toward that side, keeping its other edge (bit 0 right, bit 1 bottom); off when a player has
                  * bound Ctrl to a game control. input_map_key_mask keeps the held arrows from the game meanwhile. */
                 if ((ev.key.mod & KMOD_CTRL) && !ev.key.repeat && !input_map_ctrl_bound() &&

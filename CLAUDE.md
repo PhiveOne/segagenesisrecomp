@@ -181,7 +181,7 @@ use a distinct debug port when a development check needs one.
 
 ## SDL3 (Local change, 2026-12-24)
 
-- The runner is SDL3 (C:\agent\SDL3_UPGRADE.md, the recomp family's standard). Runner files include
+- The runner is SDL3. Runner files include
   `runner/sdl_compat3.h`, which keeps the SDL2 names the upstream code uses with their SDL2 meanings (0 on
   success, device indices for pads, logical mouse coordinates); new code may call SDL3 directly.
 - Rendering: `runner/video/genesis_display.c`: an SDL_GPU device and renderer, Vulkan first, Direct3D 12 next,
@@ -191,5 +191,5 @@ use a distinct debug port when a development check needs one.
 - SDL3 for MinGW: `.local/sdl3` (or `GENESIS_SDL3_ROOT`); the GCC runtime DLLs still come from
   `GENESIS_MINGW_ROOT`. Ports written before the move are moved by `genesis_dragdrop.py sdl3-port`, which
   UPDATE_RUNNERS.bat runs before each port's build.
-- Toasts and the hold bar follow C:\agent\RUNNER_MENUS.md section 1; Ctrl + arrow moves the performance overlay
-  (section 10).
+- Toasts and the hold bar share the performance overlay's font, size and corners (`gen_ovl_card_*` in
+  `runner/overlay_draw.c`); Ctrl + arrow moves the performance overlay.

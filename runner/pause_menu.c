@@ -1,11 +1,11 @@
 /* pause_menu.c - Local change: the in-game ESC menu.
  *
- * Laid out as the C:\agent ports' family menu (C:\agent\RUNNER_MENUS.md): a first page (Resume; Save state, Load
+ * A first page (Resume; Save state, Load
  * state, Slot; the pages; Reset game, Quit game) and one page per subject, each drawn as a 576-wide box in the
  * 640x448 panel, sized to the page and centred: an 8-pixel orange bar, the heading in scale-2 gold capitals, rows of
  * scale-2 capitals 22 pixels apart, the chosen row filled and ringed in gold, values right-aligned (gold when set,
  * grey when off or at their first choice), a three-line description and the key hint at the foot. Written for this
- * runner in its own code and font (overlay_draw.c); the family's constants are its colours and sizes.
+ * runner in its own code and font (overlay_draw.c).
  * See pause_menu.h for the split between this module (items, navigation, drawing) and main.c (settings). */
 #include "pause_menu.h"
 
@@ -266,7 +266,7 @@ void pause_menu_rebuild(void)
     for (int r = 0; r < s_row_count; ++r) if (s_rows[r].id == id && s_rows[r].kind == kind) s_selected = r;
 }
 
-/* The family's colours, ARGB (RUNNER_MENUS.md section 6; the save state browser's too) */
+/* The menu's colours, ARGB (the save state browser's too) */
 #define C_PANEL   0xFF101A31u   /* navy */
 #define C_BAR     0xFFB66937u   /* the orange strip along the top */
 #define C_GOLD    0xFFF6C66Bu   /* heading, a set value, the chosen row */
@@ -470,7 +470,7 @@ void pause_menu_input(PauseMenuInput in)
     keep_in_view();
 }
 
-/* Local change: the mouse, as the sibling runners' menus take it. Hovering a row chooses it, a left click does what
+/* Local change: the mouse. Hovering a row chooses it, a left click does what
  * Enter does there, a right click is Esc and the wheel is Up/Down. A press away from the rows does nothing. */
 static int row_at(int x, int y)
 {
@@ -669,7 +669,7 @@ const uint32_t *pause_menu_render(int *width, int *height)
     snprintf(hint, sizeof hint, HINT_TEXT, s_page == PG_MAIN ? "CLOSE" : "BACK");
     text(TEXT_X, y, hint, C_HINT, 1);
 
-    /* Display > Menu opacity: the whole box (letters too) over the dimmed game, as the family's menus blend it */
+    /* Display > Menu opacity: the whole box (letters too) over the dimmed game */
     int opacity = pause_menu_host_get(PM_MENU_OPACITY);
     if (opacity < 0) opacity = 0;
     if (opacity > 100) opacity = 100;

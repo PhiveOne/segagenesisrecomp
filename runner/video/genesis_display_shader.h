@@ -1,6 +1,6 @@
 /* genesis_display_shader.h - the runner's display shader (runner/video/shaders/display.hlsl, pcenginerecomp's) compiled
  * to SPIR-V (Vulkan 1.0) and DXIL (Direct3D 12) by tools/build_display_shader.py: do not edit; run that script again.
- * Local change (2026-12-24, SDL3_UPGRADE.md rule 6): the recomp family's compiled shader, the same bytes as theirs.
+ * Local change (2026-12-24). The compiled bytes were first taken from pcenginerecomp (--from-pce).
  * Shader: MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors (licenses/pcenginerecomp-MIT.md).
  * 32-bit little-endian words, so the SPIR-V is 4-byte aligned. */
 #ifndef GENESIS_DISPLAY_SHADER_H

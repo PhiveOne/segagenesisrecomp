@@ -100,7 +100,7 @@ void gen_ovl_draw_text(uint32_t *dst, int stride, int h_max,
     }
 }
 
-/* Local change: see overlay_draw.h. The same sizes and shapes as the family's rh_ui.cpp. */
+/* Local change: see overlay_draw.h. */
 float gen_ovl_card_scale(int out_height)
 {
     const float k = (float)out_height / 1080.0f;

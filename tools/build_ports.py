@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'recompiler'))
-DEFAULT_ROMS = r'E:\games\recomp\_ROMS\SEGA'
+DEFAULT_ROMS = ROOT / '.local' / 'roms'
 LOGS = ROOT / '.local' / 'build_ports'
 FRONT_END = ROOT / 'dragdrop' / 'genesis_dragdrop.py'
 GB = 1024 ** 3
@@ -118,7 +118,7 @@ def clock(seconds: float) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--roms', type=Path, default=Path(DEFAULT_ROMS), help='the folder of cartridge ROMs')
+    parser.add_argument('--roms', type=Path, default=DEFAULT_ROMS, help='the folder of cartridge ROMs (default: .local/roms)')
     parser.add_argument('--workers', type=int, help='ports at once (default: from the CPU count and RAM)')
     parser.add_argument('--jobs', type=int, help='compile jobs per port (default: logical CPUs / workers)')
     parser.add_argument('--min-free', type=float, default=MIN_FREE_GB,

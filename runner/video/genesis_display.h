@@ -1,6 +1,6 @@
 /* genesis_display.h - the window's renderer and the display shader.
  *
- * Local change (2026-12-24, C:\agent\SDL3_UPGRADE.md, "Family rendering standard"): the recomp family's renderer
+ * Local change (2026-12-24): a renderer
  * chain and pcenginerecomp's display shader for this runner. The renderer is made over an SDL_GPU device, Vulkan
  * first and Direct3D 12 next (SDL_CreateGPURenderer), so the shader can be switched on and off without a new
  * renderer; without either API the 2D renderer chain (Vulkan, Direct3D 12, SDL's default) runs with no shader.
@@ -9,7 +9,7 @@
  *
  * The shader (video/shaders/display.hlsl, compiled into genesis_display_shader.h) and the two picture effects
  * below are pcenginerecomp's (MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors;
- * licenses/pcenginerecomp-MIT.md), written here in C as the family's runners have them. */
+ * licenses/pcenginerecomp-MIT.md), written here in C. */
 #ifndef GENESIS_DISPLAY_H
 #define GENESIS_DISPLAY_H
 

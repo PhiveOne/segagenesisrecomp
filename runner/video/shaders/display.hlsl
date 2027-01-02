@@ -1,5 +1,5 @@
-// display.hlsl - pcenginerecomp runtime/shaders/display.hlsl, copied unchanged for the recomp family's runners
-// (nmk runner, 2026-12-23; this fork's Genesis runner, 2026-12-24: Local change).
+// display.hlsl - pcenginerecomp runtime/shaders/display.hlsl, copied unchanged
+// (Local change, 2026-12-24).
 // MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors: licenses/pcenginerecomp-MIT.md.
 // Compiled into ../genesis_display_shader.h by tools/build_display_shader.py.
 // One fragment pass over the completed guest RGB frame.

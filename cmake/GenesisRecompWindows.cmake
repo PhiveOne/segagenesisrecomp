@@ -1,6 +1,6 @@
 # Existing title lists may discover the legacy VC SDL package before including
 # the engine. Bind those imported targets to the selected MinGW installation.
-# Local change (SDL3, 2026-12-24; C:\agent\SDL3_UPGRADE.md): the runner is SDL3.
+# Local change (SDL3, 2026-12-24): the runner is SDL3.
 # SDL3 comes from GENESIS_SDL3_ROOT (default: this checkout's .local/sdl3); the
 # GCC runtime DLLs still come from GENESIS_MINGW_ROOT (the compiler's prefix).
 include_guard(GLOBAL)

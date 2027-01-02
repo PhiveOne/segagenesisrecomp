@@ -38,9 +38,9 @@ No ROMs, saves, states or logs go in here; refer to them by where they live on t
 
 ### SDL3 runner (2026-12-24): owner playtest pending; Android, MSVC and release packaging not moved
 
-- **What changed:** the runner moved from SDL2 to SDL3 with the recomp family's rendering standard
-  (C:\agent\SDL3_UPGRADE.md): Vulkan first, Direct3D 12 next, SDL's default last; the GPU row on the F10 card;
-  Graphics > Shader and Shader settings; toasts and the hold bar per C:\agent\RUNNER_MENUS.md section 1;
+- **What changed:** the runner moved from SDL2 to SDL3 with a new renderer
+  chain: Vulkan first, Direct3D 12 next, SDL's default last; the GPU row on the F10 card;
+  Graphics > Shader and Shader settings; new toasts and hold bar;
   Ctrl + arrow moves the performance overlay. `LOCAL_CHANGES.md` has the record.
 - **Checked here (Linux, Mesa lavapipe/llvmpipe, Aero Blasters):** the framebuffer hashes of frames 300/600/900/1200
   match the SDL2 build exactly; Vulkan renderer with the shader (CRT scanlines seen), the menus, mouse picking in the

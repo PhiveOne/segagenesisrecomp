@@ -102,7 +102,7 @@ def mingw_root():
 
 
 def sdl3_root():
-    """Local change (SDL3, 2026-12-24; C:\\agent\\SDL3_UPGRADE.md): the MinGW SDL3 prefix
+    """Local change (SDL3, 2026-12-24): the MinGW SDL3 prefix
     (include/SDL3, lib/libSDL3.dll.a, lib/cmake/SDL3, bin/SDL3.dll):
     $GENESIS_SDL3_ROOT, else .local/sdl3 in this checkout."""
     env = os.environ.get("GENESIS_SDL3_ROOT")
@@ -424,7 +424,7 @@ add_custom_command(TARGET GenesisPort POST_BUILD
     return seeds
 
 
-# Local change (SDL3, 2026-12-24; C:\agent\SDL3_UPGRADE.md): the port CMake's SDL lines. A port written
+# Local change (SDL3, 2026-12-24): the port CMake's SDL lines. A port written
 # before the move has the SDL2 lines below; `sdl3-port PORT_DIR` (UPDATE_RUNNERS.bat runs it) swaps them.
 SDL2_CMAKE = """# SDL2 from the MinGW prefix (GENESIS_MINGW_ROOT, passed by genesis_dragdrop.py;
 # default: the compiler's own prefix).
@@ -599,9 +599,9 @@ def is_cleaned(port):
 
 def original_rom(port, data):
     """The ROM file a port was made from: the same folder name and the same content, looked for where ROMs were dropped
-    from (GENESIS_ROMS, tools/build_ports.py's folder, and the folders other ports name). Its name carries the region tag,
+    from (GENESIS_ROMS, .local/roms, and the folders other ports name). Its name carries the region tag,
     which the folder's name has lost. None if it is not there."""
-    folders = [os.environ.get("GENESIS_ROMS", ""), r"E:\games\recomp\_ROMS\SEGA"]
+    folders = [os.environ.get("GENESIS_ROMS", ""), str(PORTS.parent / "roms")]
     for marker in sorted(PORTS.glob("*/" + MARKER)):
         try:
             folders.append(str(Path(json.loads(marker.read_text(encoding="utf-8"))["source_rom"]).parent))

@@ -5,6 +5,9 @@ Third-party licenses remain separate from the project's
 native release paths contain no clownmdemu, clown68000, or clownz80 dependency.
 Those retired oracle components exist only in Git history.
 
+`gui/` (NativeMD, a separate program) is not under the project's license: its source is
+GPL-3.0-or-later (`gui/LICENSE`, notices in `gui/licenses/`).
+
 ## Framework dependencies
 
 | Component | Role | License | Source |
@@ -16,7 +19,7 @@ Those retired oracle components exist only in Git history.
 | **GCC runtime libraries** (when bundled with native releases) | Compiler support and C++ standard library; includes the complete `__clz_tab` integer bit-length table | GPL-3.0 with GCC Runtime Library Exception 3.1 | <https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html> |
 | **MinGW-w64 runtime and winpthreads** (Windows releases) | C runtime startup/support linked into every Windows executable and DLL; `libwinpthread-1.dll` threading runtime | MinGW-w64 runtime terms (ZPL-2.1 and notice-preserving permissive licences); winpthreads MIT AND BSD-3-Clause-Clear | <https://www.mingw-w64.org/> |
 | **SDL3** (`.local/sdl3`, MinGW build; Local change 2026-12-24: the runner moved from SDL2) | Windowing, input, rendering (Vulkan / Direct3D 12 through SDL_GPU), and audio delivery | zlib | <https://libsdl.org> |
-| **pcenginerecomp display shader** (`runner/video/shaders/display.hlsl`, `runner/video/genesis_display_shader.h`, `tools/build_display_shader.py`, the shader and picture-effect parts of `runner/video/genesis_display.c`; Local change 2026-12-24) | Graphics > Shader and its Shader settings page | MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors | `C:\agent\pcenginerecomp` |
+| **pcenginerecomp display shader** (`runner/video/shaders/display.hlsl`, `runner/video/genesis_display_shader.h`, `tools/build_display_shader.py`, the shader and picture-effect parts of `runner/video/genesis_display.c`; Local change 2026-12-24) | Graphics > Shader and its Shader settings page | MIT, Copyright (c) 2026 Carl Prewitt Jr. and PC Engine Recomp contributors | pcenginerecomp, `runtime/shaders/display.hlsl`; notice in `licenses/pcenginerecomp-MIT.md` |
 | **Adafruit_GFX font** (`runner/overlay_font5x7.h`; Local change 2026-12-26) | The performance overlay's and toasts' 5x7 font | BSD-2-Clause, Copyright (c) 2012 Adafruit Industries | <https://github.com/adafruit/Adafruit-GFX-Library> |
 | **Super3D 0.7.0 metrics panel** (`runner/perf_overlay.{c,h}`, ported to a software-drawn card; Local change) | The performance overlay | MIT, Copyright (c) 2026 vfjoo888; itself modelled on Savage Wind's (MIT, Copyright (c) 2026 Revivedx and the Savage Wind Recomp contributors, and Peiikai) | `licenses/perf-overlay-MIT.md` |
 | **zlib 1.3.1** (`external/shared-cores/recomp-persistence-core/third_party/zlib/`) | Save-slot snapshot compression; built static when no system zlib is found | zlib | <https://zlib.net> |

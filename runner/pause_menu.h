@@ -65,7 +65,7 @@ typedef enum PauseMenuInput {
     PM_IN_PREV_SECTION, PM_IN_NEXT_SECTION
 } PauseMenuInput;
 
-/* Local change: what the mouse did, for pause_menu_mouse (as the sibling runners' menus take it). */
+/* Local change: what the mouse did, for pause_menu_mouse. */
 typedef enum PauseMenuMouse {
     PM_MOUSE_MOVE,        /* over a row: that row is chosen */
     PM_MOUSE_CLICK,       /* left button: chooses the row under it and does what Enter does there */

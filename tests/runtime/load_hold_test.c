@@ -3,8 +3,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"line %d: %s\n",__LINE__,#c);return 1;}}while(0)
-/* Local change (2026-12-26, RUNNER_MENUS.md section 1): the family's hold bar at 1080 lines (260x44), its progress row at
- * y 30-35 from x 16 to WIDTH-16 in the family's accent colour */
+/* Local change (2026-12-26): the hold bar at 1080 lines (260x44), its progress row at
+ * y 30-35 from x 16 to WIDTH-16 in the accent colour */
 enum { LINES = 1080, WIDTH = 260, HEIGHT = 44 };
 static unsigned gold_in_bar(const uint32_t *p)
 {
