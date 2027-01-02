@@ -1253,7 +1253,7 @@ in a game.
 
 ## Added: frame pacing modes and the performance overlay (11 Dec 2026)
 
-Ported from capcomcps1recomp's runner. That work had four parts. Three of them
+Ported from another runner by this fork's author. That work had four parts. Three of them
 already existed here, so they were not ported:
 
 - the high-resolution waitable timer (`runner/host_wait.c`)
@@ -1274,8 +1274,8 @@ The new parts:
     the expected time (vsync not blocking).
   - The display refresh is re-read every 120 frames. Turbo and uncapped runs
     never lock. Log lines are tagged `[frame pacing]`.
-- **Performance overlay:** `runner/perf_overlay.c/.h`, new, a C port of the
-  CPS-1 card, drawn with `overlay_draw`'s bitmap font.
+- **Performance overlay:** `runner/perf_overlay.c/.h`, new, a C port of
+  that runner's card, drawn with `overlay_draw`'s bitmap font.
   - Shows FPS, frame time, 1%/0.1% lows and hitches per minute (from a
     3600-frame, 0.1 ms-bin histogram), speed, sound buffered (DRC fill), dry
     count (conceal events + underruns) and the pacing mode, plus a 300-frame
@@ -1458,8 +1458,8 @@ Not checked by ear, and no game past these routes.
   (keys, controller, ESC menu, state browser).
 - `runner/host_state.h`: games with their own state format show their existing
   window-title messages there as well.
-- `runner/overlay_draw.c`: `gen_ovl_draw_notice`. The same code is in
-  capcomcps1recomp, and the idea is pcenginerecomp's.
+- `runner/overlay_draw.c`: `gen_ovl_draw_notice`. The idea is
+  pcenginerecomp's.
 
 ## STATE SLOT follows the menu (2026-12-19)
 
@@ -1473,8 +1473,8 @@ decides as the keys do (netplay and the game's `state_unavailable_reason` only).
 
 ## Mouse in the state browser and rewind (19 Dec 2026)
 
-Local change (marked in the source): the F7 save state browser and F8 rewind take the mouse, as the sibling recompilers'
-copies of this runner do (`runner/local_states.c`/`.h` `genesis_local_states_mouse`, `runner/main.c` `states_mouse`,
+Local change (marked in the source): the F7 save state browser and F8 rewind take the mouse
+(`runner/local_states.c`/`.h` `genesis_local_states_mouse`, `runner/main.c` `states_mouse`,
 `runner/overlay_draw.c`). Hovering a slot selects it (it becomes the STATE SLOT); each slot has LOAD and SAVE buttons, a
 click on the picture loads; the wheel steps through slots or rewind moments; BACK or a right click closes; in rewind a
 click picks a picture and a click on the picked one restores it. The font draws '|'.
@@ -1485,7 +1485,7 @@ Compiled (`local_states.c`, `main.c`, no new warnings); not tried in a window, a
 
 `runner/pause_menu.c` already drew in the browser's bitmap font; its colours are now the F7 save state browser's
 (`runner/local_states.c`): navy panel, an orange strip along the top, gold title, section names and chosen row, white
-text, the chosen row filled 0x3E5A88 with a gold outline, rules 0x556481. Same look as every sibling runner's ESC menu.
+text, the chosen row filled 0x3E5A88 with a gold outline, rules 0x556481.
 Compiled and checked as an offline render of `pause_menu_render`; no title builds against this checkout here.
 
 ## Restored: two snapshot fixes lost when local work moved to upstream (2026-12-20)
@@ -1589,8 +1589,7 @@ An audit of the snapshot's "Local change" notes against the current tree (see `K
 
 ## Mouse in the ESC menu (2026-12-21)
 
-Local change (marked in the source): the in-game ESC menu takes the mouse, as every sibling runner's ESC menu does (the
-CPS-1 runner's `menu_mouse` / recomp-common `Menu::Mouse`). Until now only the F7 save state browser and F8 rewind did,
+Local change (marked in the source): the in-game ESC menu takes the mouse. Until now only the F7 save state browser and F8 rewind did,
 so the newest ports showed a cursor the menu ignored.
 
 - `runner/pause_menu.c`/`.h`: `pause_menu_mouse(PauseMenuMouse, x, y)`, in the panel's 640x448 pixels. Hovering a row
@@ -1641,11 +1640,11 @@ keeps the old one. Not tried in a window.
   headless boot ran to frame 1201 with the refine pass adding 25 executed entries (573 functions recompiled). A
   screenshot run shows the title passing into the MAIN MENU on START. Not played further in a window.
 
-## The family's menu look: ESC menu, F7 browser and F8 rewind (2026-12-23)
+## A new menu look: ESC menu, F7 browser and F8 rewind (2026-12-23)
 
 Local change (owner: the Genesis ports "do not have the correct menu look, title bar, font size"). The three panels now
-follow `C:\agent\RUNNER_MENUS.md`, the look every other C:\agent port's runner has, written here in this runner's own
-code and font (`overlay_draw.c`, the same 8x8 capitals); no code of the family's GPL runner was copied in.
+have the look of the author's other runners ("the reference" below), written here in this runner's own code and font
+(`overlay_draw.c`, the same 8x8 capitals); no code of those GPL runners was copied in.
 
 - `runner/pause_menu.c` (ESC menu): a first page (Resume; Save state, Load state, Slot; Display, Graphics, Audio,
   States, Cheats, Controls; Reset game, Quit game) and one page per subject; Controls opens Buttons, Rapid fire and
@@ -1655,18 +1654,18 @@ code and font (`overlay_draw.c`, the same 8x8 capitals); no code of the family's
   a page's row showing how many of its settings are on and a `>`, lines between the first page's groups, a three-line
   description (a status line in gold above it) and the key hint at the foot. Esc/B on a page goes back to the page
   above; on the first page it closes. A long page (the cheats) scrolls, "MORE ABOVE / BELOW" on its heading line.
-  Menu opacity now steps by 5 (the default is 75) and blends the whole box, letters too, over the dimmed game, as the
-  family's menus do; outside the box the panel is transparent. `pause_menu.h` (the API main.c uses) is unchanged;
+  Menu opacity now steps by 5 (the default is 75) and blends the whole box, letters too, over the dimmed game;
+  outside the box the panel is transparent. `pause_menu.h` (the API main.c uses) is unchanged;
   every setting, action, binding capture, cheat and the mouse work as before.
-- `runner/local_states.c` (F7 / F8): the browser is the family's 576x404 box at (32, 22) with the 8-pixel bar, nine
+- `runner/local_states.c` (F7 / F8): the browser is a 576x404 box at (32, 22) with the 8-pixel bar, nine
   cells 177x98 (a 108x81 picture, the slot's name, LOAD and SAVE 50x18), BACK 60x20 at its top right and the status at
   its foot; outside the box the game shows. The rewind band's top is the same 8-pixel orange bar (it was a 3-pixel gold
-  line). The help lines name A, B and X as the family's do.
-- `runner/main.c`: `panel_fit` places both panels as the family does, the largest 640x448 the window holds, centred
+  line). The help lines name A, B and X.
+- `runner/main.c`: `panel_fit` places both panels alike, the largest 640x448 the window holds, centred
   (they filled the window's height before, and squeezed in a narrow window); the drawing and the mouse share it.
-- Checked here: the ESC menu rendered by a harness beside the family menu (the fork's `rh_menu.cpp`) at the same
+- Checked here: the ESC menu rendered by a harness beside the reference menu at the same
   size: the box, bar, heading, rows, lines, description and hint fall on the same pixels; only the letters E and F of
-  the two fonts differ. The browser against the family's `rh_states.c`: 322 pixels differ, all in E and F. Not yet
+  the two fonts differ. The browser against the reference's: 322 pixels differ, all in E and F. Not yet
   seen in a window: rebuild with UPDATE_RUNNERS.bat (settings and states are kept).
 
 ## Fixed: Fantasia (World, Rev A) did not link: `genesis_reset_devices` (2026-12-23)
@@ -1682,8 +1681,7 @@ then boots and plays is the owner's check.
 
 ## The runner on SDL3: Vulkan / Direct3D 12, the display shader, toasts at 80%, Ctrl+arrow overlay hotkey (2026-12-24)
 
-Local change (owner: "Upgrade [C:\agent\segagenesisrecomp-fork] using C:\agent\SDL3_UPGRADE.md and
-C:\agent\RUNNER_MENUS.md"). The runner moved from SDL2 to SDL3 and to the recomp family's rendering standard. Owner
+Local change. The runner moved from SDL2 to SDL3 and to a renderer chain of Vulkan, Direct3D 12 and SDL's default. Owner
 playtest pending (see `KNOWN_ISSUES.md`, "SDL3 runner").
 
 - **SDL3 through one header.** `runner/sdl_compat3.h` (new) includes `<SDL3/SDL.h>` and keeps the SDL2 names the
@@ -1704,19 +1702,19 @@ playtest pending (see `KNOWN_ISSUES.md`, "SDL3 runner").
   HWND from the window's properties (no SDL_syswm); `genesis_hd_gpu.c` checks the OpenGL renderer by name and flushes
   it instead of `SDL_GL_BindTexture`; the Android JNI calls take SDL3's names. The SDL2 USE_BUTTON_LABELS hint is
   gone (SDL3 reports buttons by place).
-- **Renderer (SDL3_UPGRADE.md rules 1-4).** `runner/video/genesis_display.c/h` (new): an SDL_GPU device and
+- **Renderer.** `runner/video/genesis_display.c/h` (new): an SDL_GPU device and
   `SDL_CreateGPURenderer`, Vulkan first, Direct3D 12 next; without either the 2D renderer chain (Vulkan, Direct3D 12)
   and SDL's default last, each step logged (`[VIDEO] no vulkan GPU device (...)`), never failing to start over a
-  missing API. Unlike the family's runners the renderer stays when the shader is switched (the game texture, the
+  missing API. The renderer stays when the shader is switched (the game texture, the
   panels and the HD path are all made on it). A Graphics > Resolution scale above Native is the player's choice of
   OpenGL (the internal-resolution path, `genesis_hd_create_renderer`), with the chain as its fallback. An
   `SDL_RENDER_DRIVER` in the environment (the headless refine run's `software`) is honoured. The old Windows
   `direct3d11` hint is gone.
-- **GPU row (rule 5).** `perf_overlay.c/h`: `perf_overlay_set_backend()`, a GPU row after SYNC naming the backend
+- **GPU row.** `perf_overlay.c/h`: `perf_overlay_set_backend()`, a GPU row after SYNC naming the backend
   in use (`VULKAN`, `DIRECT3D12`, or the 2D renderer's name).
-- **Display shader (rule 6).** pcenginerecomp's `display.hlsl` (MIT, `licenses/pcenginerecomp-MIT.md`) in
-  `runner/video/shaders/`, compiled into `runner/video/genesis_display_shader.h` (the family's bytes;
-  `tools/build_display_shader.py`, the family's script with this tree's paths), set as an SDL_GPU render state
+- **Display shader.** pcenginerecomp's `display.hlsl` (MIT, `licenses/pcenginerecomp-MIT.md`) in
+  `runner/video/shaders/`, compiled into `runner/video/genesis_display_shader.h` (made by
+  `tools/build_display_shader.py`), set as an SDL_GPU render state
   around the game picture (`draw_game_picture` in main.c: play, the high-refresh path, the VSYNC-lock repeats, the
   ESC menu and the F7/F8 panels' backdrop). Graphics > SHADER (Off, Sharp, CRT, Smooth, LCD, Mono, CRT mask) and a
   SHADER SETTINGS page (Scanlines, Mask, Grid, Vignette, Brightness, Saturation, Softness, Persistence) in
@@ -1726,18 +1724,17 @@ playtest pending (see `KNOWN_ISSUES.md`, "SDL3 runner").
   Softness and Persistence act on a copy of the frame before upload; hashes, captures, states and rewind read the
   machine's frame. A shader chosen without Vulkan or Direct3D 12 (or with a resolution scale above Native) shows a
   toast and draws the plain picture.
-- **Toasts and the hold bar (RUNNER_MENUS.md section 1).** `overlay_draw.c/h`: the toast is the menu's 8x8
+- **Toasts and the hold bar.** `overlay_draw.c/h`: the toast is the menu's 8x8
   capitals at the rows' size on the menu's navy (`GEN_OVL_TOAST_BACK 0xFF101A31`) at Display > Menu opacity, no
-  border; `load_hold.c/h`: the hold bar is the family's 344x44 box, "HOLD TO LOAD SLOT N" and the family's bar
-  colours, on the same navy at the same opacity. `main.c` draws both at 0.8 x the menu panel's scale (the panel
+  border; `load_hold.c/h`: the hold bar is a 344x44 box, "HOLD TO LOAD SLOT N" and the bar, on the same navy at the same opacity. `main.c` draws both at 0.8 x the menu panel's scale (the panel
   fitted to the game picture), pixel-multiplied by the whole part first, then linearly; the hold bar above the bottom
   of the picture, the toast in the window's bottom-left corner and above the hold bar while it shows; a toast is
   redrawn when Menu opacity changes. F10 now shows a toast ("Performance overlay on/off").
-- **Ctrl + arrow (RUNNER_MENUS.md section 10).** During play Ctrl+Left/Right/Up/Down moves the performance overlay
+- **Ctrl + arrow.** During play Ctrl+Left/Right/Up/Down moves the performance overlay
   toward that side, keeping its other edge, saves `perf_overlay_position` and shows "Performance overlay: <corner>";
   `input_map.c/h`: while Ctrl is down the held arrows are kept from the players' masks; the hotkey is off when a
   player has bound Ctrl to a game control (`input_map_ctrl_bound`). Not in the menu, browser, rewind or launcher UI.
-- **Build.** `.local/sdl3`: the family's MinGW SDL3 prefix (SDL3.dll, import library, CMake package, headers;
+- **Build.** `.local/sdl3`: a MinGW SDL3 prefix (SDL3.dll, import library, CMake package, headers;
   `licenses/SDL3.md`). `dragdrop/genesis_dragdrop.py`: the port CMake finds SDL3 in `GENESIS_SDL3_ROOT` (default
   `.local/sdl3`) and links `SDL3::SDL3` (no SDLmain); `sdl3_root()`; `mingw_root()` now only supplies the GCC runtime
   DLLs; `sdl3-port PORT_DIR` moves a port written before the move (its CMakeLists.txt's SDL lines; the old file kept
@@ -1756,17 +1753,17 @@ playtest pending (see `KNOWN_ISSUES.md`, "SDL3 runner").
   the disk driver: the same length and level as the SDL2 build. The Windows runner compiles and links with MinGW
   against SDL3 (imports SDL3.dll, the GCC runtime DLLs, no SDL2). Not run on Windows: UPDATE_RUNNERS.bat, then play.
 
-## The performance overlay in the family's 5x7 font (2026-12-24)
+## The performance overlay in a 5x7 font (2026-12-24)
 
-Local change (owner: "Use the family's 5x7 font for the performance overlay"). The F10 card drew its text in the
-runner's 8x8 capitals; it now draws it as the recomp family's card does (C:\agent\RUNNER_MENUS.md section 10):
+Local change. The F10 card drew its text in the
+runner's 8x8 capitals; it now draws it in
 the classic 5x7 dot font, a 6-dot cell and a 10-dot line, the dot `max(1, round(2k))` with
-`k = clamp(window height / 1080, 0.5, 3)` (capitals 14 px at 1080 lines), the family's mixed-case names and units
+`k = clamp(window height / 1080, 0.5, 3)` (capitals 14 px at 1080 lines), mixed-case names and units
 (FPS, Frame ms, 1% low, 0.1% low, Hitches /min, Speed %, Sound ms, Dry times, Sync, GPU), the unit `5k` after the
-value, two dots of room above the first line and the graph placed and sized as theirs. `runner/overlay_font5x7.h`
+value, two dots of room above the first line and the graph placed and sized to match. `runner/overlay_font5x7.h`
 (new) holds the glyph table (ASCII 32-126, as recomp-common's `text.h`); `runner/perf_overlay.c` draws it with its
-own C (dots written opaque, as the family's Canvas does). Colours, metrics, graph and histogram are unchanged.
-Checked here (Linux, Aero Blasters, 1280x896 window): the card reads as the family's, GPU row `vulkan`; the Windows
+own C (dots written opaque). Colours, metrics, graph and histogram are unchanged.
+Checked here (Linux, Aero Blasters, 1280x896 window): the card reads well, GPU row `vulkan`; the Windows
 build links. Owner playtest pending.
 
 ## Fixed: Mazin Saga (Japan, Korea) stayed black; V-int handlers that lower their own mask through an RTE (2026-12-25)
@@ -1891,7 +1888,7 @@ The second part needs the recompiler: other ports pick both up when rebuilt.
 
 ## Toasts at the performance overlay's size; the overlay at the menu's opacity (2026-12-26)
 
-RUNNER_MENUS.md sections 1 and 10: toasts and the hold-to-load bar take the performance overlay's font, size and rounded
+Toasts and the hold-to-load bar take the performance overlay's font, size and rounded
 corners, and the overlay's background takes Display > Menu opacity (75% by default; it was a fixed 82%).
 The shared sizes are `gen_ovl_card_*` in `runner/overlay_draw.c`; `load_hold_test` checks the bar.
 
@@ -1907,7 +1904,9 @@ generated C or b/ tree, so UPDATE_RUNNERS.bat skipped them all.
   unusable. Games that have one are held back and listed; `UPDATE_RUNNERS.bat all` updates them too.
 - The batch file is CRLF in the working copy: with LF, cmd.exe can miss a label ("cannot find the batch label specified").
 
-## Licensing: no GPL code in this fork (2026-12-26)
+## Licensing: no GPL code in the recompiler and runner (2026-12-26)
+
+Since 2027-01-01 `gui/` holds a separate program, NativeMD, whose source is GPL-3.0-or-later (`gui/LICENSE`). What follows is about everything else.
 
 Local change. This project is PolyForm Noncommercial, which GPL code cannot be combined with.
 
@@ -1940,7 +1939,7 @@ instruction watchdog ended the game. Rewind and execution-image states load thro
 ## Less input lag (2026-12-28)
 
 SDL's Vulkan renderer lets finished frames queue behind the display with vsync on; the owner felt it on a 60 Hz TV, and not on Direct3D 12.
-`rh_vulkan.c/h`, from nesrecomp's runner, makes each frame wait until it is shown (`VK_KHR_present_wait`), or gives a game whose work does not
+`rh_vulkan.c/h`, from another runner by this fork's author, makes each frame wait until it is shown (`VK_KHR_present_wait`), or gives a game whose work does not
 fit in one refresh the frames it needs. `RH_VULKAN_QUEUE=1` in the environment brings the old queue back, to compare.
 With the timer (VRR, Timer), the frame loop waits before it reads the input, all but the time the frame's work takes (`main.c`, top of the
 loop); netplay and high refresh frames keep their own timing. `runner/video/rh_vulkan.c`, `runner/main.c`, `cmake/GenesisRecompRunner.cmake`.
@@ -1948,8 +1947,8 @@ The ports must be built again to have it.
 
 ## One name for each setting, HOLD TO LOAD and the overlay's Native row (2026-12-29)
 
-- `runner/pause_menu.c`, `runner/local_states.c`: the menu's rows and the F7 panel's heading have the names the owner froze for all of their
-  runners (SCREEN MODE, WINDOW SCALE, INTEGER SCALING, OVERLAY POSITION, STATE BROWSER, INPUT DEVICE and so on). `settings.ini` is unchanged.
+- `runner/pause_menu.c`, `runner/local_states.c`: the menu's rows and the F7 panel's heading have the names the owner settled on
+  (SCREEN MODE, WINDOW SCALE, INTEGER SCALING, OVERLAY POSITION, STATE BROWSER, INPUT DEVICE and so on). `settings.ini` is unchanged.
 - STATES > HOLD TO LOAD (`PM_LOAD_HOLD`; `main.c`) sets `[controller.states] load_hold`, from at once to 10 s in steps of 0.25 s. It could only
   be set in the file before.
 - `runner/perf_overlay.c/.h`, `main.c`: a Native row, the share of the 68000's instructions that ran as compiled code over the last
@@ -1959,7 +1958,7 @@ The ports must be built again to have it.
 
 ## The overlay's Sync row shows the game's rate with VRR (2026-12-29)
 
-`runner/main.c` `pacing_update`: "VRR 59.94 HZ", as every sibling runner has it, not only "VRR". The rate is the one the frame pacer runs at.
+`runner/main.c` `pacing_update`: "VRR 59.94 HZ", not only "VRR". The rate is the one the frame pacer runs at.
 All 100 ports were rebuilt; each starts and draws a picture without a window. The owner has not looked at it in play yet.
 
 ## Compiled steps: nothing is interpreted any more (2026-12-31)
@@ -2088,5 +2087,5 @@ with the fix it plays, but on one of four test routes it still stopped after 20 
 
 ## Rapid fire rate in the ESC menu (2027-01-01)
 
-Controls > Rapid fire begins with RAPID FIRE RATE (1 to 30 presses a second, `PM_RAPID_RATE`), as in every runner of the family. It sets the rate of
+Controls > Rapid fire begins with RAPID FIRE RATE (1 to 30 presses a second, `PM_RAPID_RATE`). It sets the rate of
 every button in `[rapid_fire]`. Compiled only; not yet tried in a game.

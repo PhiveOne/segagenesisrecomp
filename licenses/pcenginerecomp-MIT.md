@@ -1,4 +1,4 @@
-pcenginerecomp's license (C:\agent\pcenginerecomp\LICENSE), for its display shader and picture effects in
+pcenginerecomp's license, for its display shader and picture effects in
 this fork (Local change, 2026-12-24): runner/video/shaders/display.hlsl, runner/video/genesis_display_shader.h,
 tools/build_display_shader.py and the shader and Softness/Persistence parts of runner/video/genesis_display.c.
 
